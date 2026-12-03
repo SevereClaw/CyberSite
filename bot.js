@@ -6,6 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { Client, GatewayIntentBits, Events, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const { createGuard, cleanLine, cleanText, fingerprint } = require('./guard');
 
 const clean = v => String(v || '').trim().replace(/^["'`]+|["'`]+$/g, '').replace(/^Bot\s+/i, '').replace(/\s+/g, '');
 
@@ -27,7 +28,7 @@ function checkConfig(cfg) {
 }
 
 function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, restart = () => {} }) {
-  let stopped = false, hbTimer = null, ntfyAbort = null;
+  let stopped = false, hbTimer = null, ntfyAbort = null, guardTimer = null;
   const saveCfg = () => persist(cfg);
 
   const friendList = () => (cfg.friends || []).map(f => typeof f === 'string' ? { id: f, name: '' } : f).filter(f => f && /^\d{17,20}$/.test(String(f.id)));
@@ -583,12 +584,15 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   async function onReview(m) {
     const repo = String(m.repo || '').trim();
     const stars = Math.round(+m.stars);
-    const text = String(m.text || '').replace(/\s+\n/g, '\n').trim().slice(0, 600);
-    const name = String(m.name || '').trim().slice(0, 40) || 'Аноним';
-    const vid = String(m.vid || '').slice(0, 20);
-    if (!/^[\w.-]{1,60}$/.test(repo) || !(stars >= 1 && stars <= 5) || text.length < 3) return;
+    const text = cleanText(m.text, 600);
+    const name = cleanLine(m.name, 40) || 'Аноним';
+    const vid = m.vid;
+    if (!/^[\w.-]{1,60}$/.test(repo) || !(stars >= 1 && stars <= 5) || fingerprint(text).length < 3) return;
     if (vid && [...rev.pending, ...rev.approved].some(r => r.vid === vid && r.repo === repo)) return log(`Отзыв на ${repo}: повтор с того же браузера, пропускаю`);
-    if (rev.pending.length >= 200) return log('Отзывов на проверке слишком много (200), новые не принимаю');
+    const fp = fingerprint(text);
+    if ([...rev.pending, ...rev.approved].some(r => fingerprint(r.text) === fp)) return log(`Отзыв на ${repo}: такой текст уже есть, пропускаю`);
+    if (rev.pending.length >= 50) return log('Отзывов на проверке слишком много (50), новые не принимаю — разбери очередь');
+    if (!guard.allow('review') || !guard.allow('reviewDay')) return;
     const r = { id: crypto.randomBytes(5).toString('hex'), repo, stars, text, name, vid, time: Date.now() };
     rev.pending.unshift(r);
     saveRev();
@@ -767,6 +771,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   const SRC_RU = { tg: 'из Telegram', ds: 'из Discord', yt: 'с YouTube', steam: 'из Steam', gh: 'с GitHub', search: 'из поиска', direct: 'напрямую', other: 'с другого сайта' };
   const DEV_OK = ['Android', 'iOS', 'Windows', 'Mac', 'Linux', '?'];
   function onVisit(m) {
+    if (!guard.freshVisit(m.vid) || !guard.allow('visit')) return;
     const src = SRC_RU[m.src] ? m.src : 'other';
     const dev = DEV_OK.includes(m.dev) ? m.dev : '?';
     const d = today();
@@ -786,8 +791,9 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   const answered = new Set();
   function onWho(m) {
     if (!WHO_RU[m.a]) return;
-    const key = String(m.vid || '').slice(0, 20);
+    const key = m.vid;
     if (key && answered.has(key)) return;            // один ответ с одного браузера за запуск
+    if (!guard.allow('who')) return;
     if (key) answered.add(key);
     vis.who = vis.who || {};
     vis.who[m.a] = (vis.who[m.a] || 0) + 1;
@@ -825,7 +831,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       if (!tok.access_token) return log('Discord-отметка не прошла:', JSON.stringify(tok).slice(0, 200));
       const u = await (await fetch('https://discord.com/api/v10/users/@me', { signal: AbortSignal.timeout(15_000), headers: { Authorization: `Bearer ${tok.access_token}` } })).json();
       if (!u.id) return;
-      addGuest({ via: 'discord', id: u.id, name: u.global_name || u.username, handle: '@' + u.username,
+      addGuest({ via: 'discord', id: u.id, name: cleanLine(u.global_name, 60) || u.username, handle: '@' + u.username,
         avatar: u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=128` : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(u.id) >> 22n) % 6n)}.png`,
         url: `https://discord.com/users/${u.id}`, time: Date.now() });
     } catch (e) { log('Discord-отметка: ошибка', e.message); }
@@ -839,12 +845,19 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const hmac = crypto.createHmac('sha256', secret).update(check).digest('hex');
     if (hmac !== hash) return log('Telegram-отметка с неверной подписью, пропускаю');
     if (Date.now() / 1000 - Number(data.auth_date) > 86400) return log('Telegram-отметка устарела, пропускаю');
-    const name = [data.first_name, data.last_name].filter(Boolean).join(' ') || data.username || 'Гость';
+    const name = cleanLine([data.first_name, data.last_name].filter(Boolean).join(' '), 60) || data.username || 'Гость';
     addGuest({ via: 'telegram', id: String(data.id), name, handle: data.username ? '@' + data.username : '',
       avatar: data.photo_url || null, url: data.username ? `https://t.me/${data.username}` : null, time: Date.now() });
   }
 
   // ---------- приём событий с сайта через ntfy ----------
+  const FLOOD_RU = { visit: 'заходов', who: 'ответов на опрос', review: 'отзывов', reviewDay: 'отзывов сверх суточного лимита', login: 'попыток отметиться' };
+  const guard = createGuard({ onFlood: (by, total) => {
+    const parts = Object.entries(by).map(([k, n]) => `${FLOOD_RU[k] || k}: ${n}`).join(', ');
+    log(`Похоже, в канал сайта шлют спам — отбросил лишнее (${parts})`);
+    emit('visit', { text: `Отброшен спам: ${total} событий`, time: Date.now() });
+    say(`⚠️ В канал сайта пришло слишком много событий сразу, лишнее не засчитал (${parts}). Если это повторяется, кто-то шлёт их не с сайта.`);
+  } });
   const TOPIC = cfg.ntfyTopic || 'sc-site-u1bacv0rngvi2x';
   let ntfySince = cfg.ntfySince || '1h';
   async function listen() {
@@ -870,12 +883,15 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
             if (ev.event !== 'message') continue;
             ntfySince = ev.id;
             if (cfg.ntfySince !== ev.id) { cfg.ntfySince = ev.id; saveCfg(); }
-            let m; try { m = JSON.parse(ev.message); } catch (e) { continue; }
+            const m = guard.parse(ev.message);
+            if (!m) continue;
             if (m.t === 'visit') onVisit(m);
             else if (m.t === 'who') onWho(m);
             else if (m.t === 'review') onReview(m);
-            else if (m.t === 'login' && m.via === 'discord') onDiscordLogin(m.code);
-            else if (m.t === 'login' && m.via === 'telegram') onTelegramLogin(m.user);
+            else if (m.t === 'login' && (m.via === 'discord' || m.via === 'telegram')) {
+              if (!guard.allow('login')) continue;
+              if (m.via === 'discord') onDiscordLogin(m.code); else onTelegramLogin(m.user);
+            }
           }
         }
         throw new Error('соединение закрыто');
@@ -934,6 +950,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     await publish(true);
     hbTimer = setInterval(() => publish(true), HEARTBEAT);
     emit('reviews', rev);
+    guardTimer = setInterval(() => guard.report(), 5 * 60_000);
     gameTimer = setInterval(gameTick, 60_000); gameTick();
     ytTimer = setInterval(fetchYouTube, 30 * 60_000); setTimeout(fetchYouTube, 8_000);
     tgTimer = setInterval(fetchTelegram, 10 * 60_000); setTimeout(fetchTelegram, 12_000);
@@ -995,6 +1012,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     stopped = true;
     clearInterval(hbTimer);
     clearInterval(gameTimer);
+    clearInterval(guardTimer);
     clearInterval(ytTimer);
     clearInterval(tgTimer);
     clearInterval(steamTimer);

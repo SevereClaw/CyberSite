@@ -27,6 +27,8 @@ jobs:
           node --check main.js
           node --check bot.js
           node --check preload.js
+          node --check guard.js
+          node test/guard.test.js
       - name: Сборка установщика
         env:
           GH_TOKEN: ${{ github.token }}
