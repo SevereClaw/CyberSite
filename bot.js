@@ -259,7 +259,8 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     { const sa = steamActivity(); if (sa && !games.some(g => g.toLowerCase() === sa.name.toLowerCase())) games.unshift(sa.name); }
     { const running = games.some(g => /^roblox$/i.test(g)); pollRoblox(running);
       const rn = rbx.gameName();
-      if (running && rn) { const i = games.findIndex(g => /^roblox$/i.test(g)); games[i] = rn; if (rbx.art()) act.games.art[rn] = rbx.art(); } }
+      if (running && rn) { const i = games.findIndex(g => /^roblox$/i.test(g)); games[i] = rn; if (rbx.art()) act.games.art[rn] = rbx.art();
+        act.games.roblox = [...new Set([rn, ...(act.games.roblox || [])])].slice(0, 40); } }
     // Shinri Trial — режим Garry's Mod: когда трекер ставит свой статус, это одна игра, а не две
     if (games.some(g => /shinri/i.test(g))) { for (let i = games.length - 1; i >= 0; i--) if (/garry'?s\s*mod|^gmod$/i.test(games[i])) games.splice(i, 1); }
     const d = new Date().toLocaleDateString('sv-SE');
@@ -286,7 +287,8 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     }
     const used = new Set(days.flatMap(x => Object.keys(x.games)));
     const art = Object.fromEntries(Object.entries(act.games.art).filter(([k]) => used.has(k)));
-    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null }), clips: act.clips || null, youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null });
+    const rbxNames = (act.games.roblox || []).filter(n => used.has(n));
+    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art, roblox: rbxNames }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null }), clips: act.clips || null, youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null });
   }
   let gameTimer = null;
 
