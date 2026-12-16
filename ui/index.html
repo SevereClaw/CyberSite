@@ -246,7 +246,7 @@ h3::after{content:"";flex:1;height:1px;background:var(--line)}
       <div class="fld" id="chanRow"><label>Канал для гостей<small>ПКМ по каналу → Копировать ID канала</small></label><div class="inp"><input id="logChannelId" spellcheck="false"></div></div>
 
       <h3>GitHub</h3>
-      <div class="fld"><label>Токен GitHub<small><a data-url="https://github.com/settings/tokens/new?scopes=gist&description=CyberSite">Создать токен</a> (classic, галочка gist)</small></label><div class="inp"><input type="password" id="githubToken" spellcheck="false"><button data-eye="githubToken">👁</button></div></div>
+      <div class="fld"><label>Токен GitHub<small><a data-url="https://github.com/settings/tokens/new?scopes=gist,public_repo&description=CyberSite">Создать токен</a> (classic, галочки gist и public_repo — вторая нужна для живого превью ссылки)</small></label><div class="inp"><input type="password" id="githubToken" spellcheck="false"><button data-eye="githubToken">👁</button></div></div>
 
       <h3>Отметки гостей</h3>
       <div class="fld"><label>Discord Client Secret<small>Developer Portal → OAuth2. Там же добавь Redirect <b>https://severeclaw.github.io/</b></small></label><div class="inp"><input type="password" id="discordClientSecret" spellcheck="false"><button data-eye="discordClientSecret">👁</button></div></div>

@@ -9,6 +9,7 @@ const { Client, GatewayIntentBits, Events, EmbedBuilder, ActionRowBuilder, Butto
 const { createGuard, cleanLine, cleanText, fingerprint } = require('./guard');
 const shinri = require('./shinri');
 const { createRoblox, isRoblox } = require('./roblox');
+const { createOg } = require('./og');
 
 const clean = v => String(v || '').trim().replace(/^["'`]+|["'`]+$/g, '').replace(/^Bot\s+/i, '').replace(/\s+/g, '');
 
@@ -483,6 +484,9 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       if (note !== shinriFailNote) { shinriFailNote = note; log('Shinri Reviews: не получил профиль —', note); }
     }
   }
+  // «живое» превью ссылки на сайт (og.jpg в репозитории сайта)
+  act.og = act.og || {};
+  const ogLive = createOg({ cfg, gh: (m, u, b) => gh(m, u, b), log, shinri, store: act.og, save: () => saveAct() });
   let commitsTimer = null, ghLogin = null;
   async function fetchCommits() {
     if (cfg.commits === false) { if (act.commits) { act.commits = null; actDirty = true; schedule(); } return; }
@@ -765,6 +769,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       if (u) { pollRoblox(u.activities.some(isRoblox)); u.activities.forEach(a => rbx.enrich(a)); }
     }
     steady(users);
+    if (online) ogLive.tick({ user: users[cfg.ownerId], act }).catch(() => {});
     trackMusic(users[cfg.ownerId]);
     try {
       trackShinri(users[cfg.ownerId]);
