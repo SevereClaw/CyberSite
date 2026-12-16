@@ -212,7 +212,9 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   const shTracker = shinri.createTracker(act.shinri, { log });
   function trackShinri(u) {
     const a = u && !hide().all && !hide().games ? u.activities.find(shinri.isShinri) : null;
+    const uidWas = act.shinri.uid;
     if (shTracker.tick(a || null)) { actDirty = true; saveAct(); schedule(); }
+    if (act.shinri.uid && act.shinri.uid !== uidWas && !cfg.shinriUid) setTimeout(fetchShinriProfile, 5_000);
   }
   function coverOf(a) {
     const img = a.assets && a.assets.large_image;
@@ -270,7 +272,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     }
     const used = new Set(days.flatMap(x => Object.keys(x.games)));
     const art = Object.fromEntries(Object.entries(act.games.art).filter(([k]) => used.has(k)));
-    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art }, shinri: shTracker.siteData(), youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null });
+    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null }), youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null });
   }
   let gameTimer = null;
 
@@ -451,6 +453,24 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
 
   // ---------- лента изменений: последние коммиты из публичных репозиториев ----------
   // Только публичные репозитории (список /users/…/repos приватные не отдаёт) и только первая строка сообщения.
+  // ---------- Shinri Reviews: рейтинг и отзывы (UID — из статуса трекера или cfg.shinriUid) ----------
+  let shinriTimer = null, shinriFailNote = '';
+  async function fetchShinriProfile() {
+    const uid = String(cfg.shinriUid || (act.shinri && act.shinri.uid) || '').trim();
+    if (!/^\d{1,12}$/.test(uid)) return;                    // UID ещё не видели — появится после первого статуса трекера
+    try {
+      const p = await shinri.fetchProfile(uid);
+      const was = JSON.stringify(Object.assign({}, act.shinriProfile, { checked: 0 }));
+      act.shinriProfile = p; shinriFailNote = '';
+      if (JSON.stringify(Object.assign({}, p, { checked: 0 })) !== was) {
+        log(`Shinri Reviews: ${p.name || 'UID ' + uid}${p.rating ? `, рейтинг ${p.rating.avg} (${p.rating.count})` : ', рейтинга пока нет'}, отзывов ${p.reviewCount}`);
+        actDirty = true; saveAct(); schedule();
+      }
+    } catch (e) {
+      const note = e.status === 401 || e.status === 403 ? 'сайт не отдаёт профиль без входа' : e.message;
+      if (note !== shinriFailNote) { shinriFailNote = note; log('Shinri Reviews: не получил профиль —', note); }
+    }
+  }
   let commitsTimer = null, ghLogin = null;
   async function fetchCommits() {
     if (cfg.commits === false) { if (act.commits) { act.commits = null; actDirty = true; schedule(); } return; }
@@ -978,6 +998,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     steamTimer = setInterval(fetchSteam, 30 * 60_000); setTimeout(fetchSteam, 16_000);
     steamNowTimer = setInterval(fetchSteamNow, 180_000); setTimeout(fetchSteamNow, 6_000);
     commitsTimer = setInterval(fetchCommits, 20 * 60_000); setTimeout(fetchCommits, 20_000);
+    shinriTimer = setInterval(fetchShinriProfile, 20 * 60_000); setTimeout(fetchShinriProfile, 24_000);
     listen();
   });
 
@@ -1038,7 +1059,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     clearInterval(tgTimer);
     clearInterval(steamTimer);
     clearInterval(steamNowTimer);
-    clearInterval(commitsTimer);
+    clearInterval(commitsTimer); clearInterval(shinriTimer);
     try { gameTick(); } catch (e) {}
     clearTimeout(timer);
     if (ntfyAbort) ntfyAbort.abort();

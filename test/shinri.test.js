@@ -50,3 +50,24 @@ console.log('shinri ok', JSON.stringify(d).slice(0, 300));
   assert.strictEqual(tr.current().match_since, s0);
   console.log('stage timer ok');
 }
+// профиль Shinri Reviews (запросы подменены)
+(async () => {
+  const { fetchProfile } = require('../shinri.js');
+  const urls = [];
+  const fake = async (u) => { urls.push(u); const ok = b => ({ ok: true, status: 200, json: async () => b });
+    if (u.endsWith('/rapi/tracker/players/1234')) return ok({ id: 1234, name: 'SevereClaw', level: 15, rating: { avg: 4.666, count: 3 },
+      stats: { games: 42, leftGames: 1, characters: [{ character: 'Нагито Комаэда', characterId: 'character2_2', n: 9 }] } });
+    if (u.endsWith('/rapi/reviews/1234')) return ok({ reviews: [
+      { rating: 5, text: 'Отличный   игрок', authorName: 'A', createdAt: '2026-12-01T10:00:00Z' },
+      { rating: 4, text: 'x'.repeat(400), authorGameName: 'B', updatedAt: '2026-12-10T10:00:00Z', likes: 2 }] });
+    return { ok: false, status: 404 }; };
+  const p = await fetchProfile('1234', { fetch: fake });
+  assert.deepStrictEqual(urls.sort(), ['https://shinrireviews.com/rapi/reviews/1234', 'https://shinrireviews.com/rapi/tracker/players/1234']);
+  assert.deepStrictEqual(p.rating, { avg: 4.67, count: 3 });
+  assert.strictEqual(p.reviews[0].author, 'B');                 // свежие сверху
+  assert.strictEqual(p.reviews[0].text.length, 240);
+  assert.strictEqual(p.reviews[1].text, 'Отличный игрок');
+  assert.deepStrictEqual(p.characters, [{ name: 'Нагито Комаэда', id: 'character2_2', n: 9 }]);
+  await assert.rejects(fetchProfile('999', { fetch: async () => ({ ok: false, status: 401 }) }), e => e.status === 401);
+  console.log('profile ok');
+})().catch(e => { console.error(e); process.exit(1); });

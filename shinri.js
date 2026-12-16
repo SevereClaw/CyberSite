@@ -115,6 +115,7 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
     const t = now();
     const s = activity ? parse(activity) : null;
     const c = store.cur;
+    if (s && s.uid && store.uid !== s.uid) { store.uid = s.uid; changed = true; }
     if (!s) { if (c && t - c.last > END_GRACE) finish(c.last, 'статус Shinri пропал'); return flush(); }
     if (s.phase === 'match' || (s.phase === 'results' && c)) {
       if (!c) { store.cur = { start: t, last: t, chars: {}, ids: {}, round: null, stage: null, chapter: null, chapterName: null, results: false, uid: null }; changed = true; log('Shinri: матч начался'); }
@@ -129,7 +130,7 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
       if (s.round && +s.round > (+cur.round || 0)) { cur.round = +s.round; changed = true; }
       if (s.stage && s.stage !== cur.stage) { cur.stage = s.stage; changed = true; }
       if (s.chapter) { cur.chapter = +s.chapter; cur.chapterName = s.chapterName || cur.chapterName; }
-      if (s.uid) cur.uid = s.uid;
+      if (s.uid) { cur.uid = s.uid; if (store.uid !== s.uid) { store.uid = s.uid; changed = true; } }
       cur.last = t;
       if (s.phase === 'results') { cur.results = true; finish(t, 'итоги матча'); }
     } else if (c) finish(c.last, s.phase === 'queue' ? 'снова поиск' : s.phase === 'hub' ? 'вышел в хаб' : 'вышел в меню');
@@ -138,9 +139,9 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
   function flush() { const r = changed; changed = false; return r; }
 
   // то, что уходит на сайт в activity.json
-  function siteData(t = now()) {
+  function topChars(t, days) {
     const chars = {};
-    const from = dayKey(t - KEEP_DAYS * 864e5);
+    const from = dayKey(t - (days - 1) * 864e5);
     for (const [d, day] of Object.entries(store.days)) {
       if (d < from) continue;
       for (const [n, e] of Object.entries(day)) {
@@ -150,11 +151,44 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
     }
     const top = Object.values(chars).sort((a, b) => b.matches - a.matches || b.min - a.min);
     const total = top.reduce((s, x) => ({ min: s.min + x.min, matches: s.matches + x.matches }), { min: 0, matches: 0 });
-    return { days: KEEP_DAYS, matches: store.matches.slice(0, 5), chars: top.slice(0, 12), total: { min: Math.round(total.min), matches: total.matches } };
+    return { chars: top.slice(0, 12), total: { min: Math.round(total.min), matches: total.matches } };
+  }
+  function siteData(t = now()) {
+    const m = topChars(t, KEEP_DAYS), w = topChars(t, 7);
+    return { days: KEEP_DAYS, matches: store.matches.slice(0, 5), chars: m.chars, total: m.total, week: w, uid: store.uid || null };
   }
   // текущий матч для статуса на сайте: начало матча и текущей стадии
   function current() { const c = store.cur; return c ? { match_since: c.start, stage_since: c.stageSince || c.start } : null; }
   return { tick, siteData, current };
 }
 
-module.exports = { SHINRI_APP, CHAR_IDS, isShinri, parse, createTracker };
+// Профиль на Shinri Reviews: рейтинг, отзывы, персонажи по версии сайта.
+// Те же запросы, что делает сам трекер на странице игрока: <сайт>/rapi + путь; id игрока — его UID в игре.
+const REVIEWS_BASE = 'https://shinrireviews.com';
+async function fetchProfile(uid, { fetch: f = fetch, base = REVIEWS_BASE } = {}) {
+  const get = async p => {
+    const r = await f(base + '/rapi' + p, { headers: { Accept: 'application/json', 'User-Agent': 'severeclaw-presence-bot' }, signal: AbortSignal.timeout(15_000) });
+    if (!r.ok) { const e = new Error('Shinri Reviews ' + r.status); e.status = r.status; throw e; }
+    return r.json();
+  };
+  const id = encodeURIComponent(String(uid));
+  const [p, rv] = await Promise.all([get('/tracker/players/' + id), get('/reviews/' + id).catch(e => (e.status === 404 ? { reviews: [] } : Promise.reject(e)))]);
+  const cut = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+  const reviews = (Array.isArray(rv && rv.reviews) ? rv.reviews : [])
+    .filter(r => r && (r.text || r.rating))
+    .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
+    .slice(0, 6)
+    .map(r => ({ rating: Number(r.rating) || 0, text: cut(r.text, 240), author: cut(r.authorGameName || r.authorName || '', 40),
+                 at: new Date(r.updatedAt || r.createdAt || 0).getTime() || null, likes: Number(r.likes) || 0 }));
+  const st = p.stats || {};
+  return {
+    uid: String(uid), name: p.name || null, level: p.level ?? null,
+    rating: p.rating && p.rating.count ? { avg: Math.round(Number(p.rating.avg) * 100) / 100, count: Number(p.rating.count) } : null,
+    games: Number(st.games) || 0, left: Number(st.leftGames) || 0,
+    characters: (Array.isArray(st.characters) ? st.characters : []).slice(0, 8).map(c => ({ name: CHAR_IDS[c.characterId] || c.character || null, id: c.characterId || null, n: Number(c.n) || 0 })).filter(c => c.name),
+    reviews, reviewCount: Array.isArray(rv && rv.reviews) ? rv.reviews.length : 0,
+    url: REVIEWS_BASE + '/p/' + id, checked: Date.now(),
+  };
+}
+
+module.exports = { SHINRI_APP, CHAR_IDS, isShinri, parse, createTracker, fetchProfile };
