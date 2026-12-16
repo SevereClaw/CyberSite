@@ -8,7 +8,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/guard.test.js && node test/shinri.test.js",
+    "test": "node test/guard.test.js && node test/shinri.test.js && node test/roblox.test.js",
     "dist": "electron-builder --win --publish always"
   },
   "dependencies": {
@@ -22,7 +22,7 @@
   "build": {
     "appId": "io.github.severeclaw.cybersite",
     "productName": "CyberSite",
-    "files": ["main.js", "preload.js", "bot.js", "guard.js", "shinri.js", "ui/**", "build/icon.png", "build/tray.png", "package.json"],
+    "files": ["main.js", "preload.js", "bot.js", "guard.js", "shinri.js", "roblox.js", "ui/**", "build/icon.png", "build/tray.png", "package.json"],
     "directories": { "buildResources": "build", "output": "dist" },
     "win": { "target": "nsis", "icon": "build/icon.png" },
     "nsis": {

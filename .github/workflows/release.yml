@@ -29,8 +29,10 @@ jobs:
           node --check preload.js
           node --check guard.js
           node --check shinri.js
+          node --check roblox.js
           node test/guard.test.js
           node test/shinri.test.js
+          node test/roblox.test.js
       - name: Сборка установщика
         env:
           GH_TOKEN: ${{ github.token }}

@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { Client, GatewayIntentBits, Events, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { createGuard, cleanLine, cleanText, fingerprint } = require('./guard');
 const shinri = require('./shinri');
+const { createRoblox, isRoblox } = require('./roblox');
 
 const clean = v => String(v || '').trim().replace(/^["'`]+|["'`]+$/g, '').replace(/^Bot\s+/i, '').replace(/\s+/g, '');
 
@@ -197,6 +198,14 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   }
 
   // ---------- музыка и игры ----------
+  // Roblox: название режима вместо просто «Roblox» (по нику Roblox из настроек)
+  const rbx = createRoblox({ cfg, log });
+  let rbxRunning = false, rbxPolledAt = 0;
+  function pollRoblox(running) {
+    if (running === rbxRunning && Date.now() - rbxPolledAt < 55_000) return;
+    rbxRunning = running; rbxPolledAt = Date.now();
+    rbx.poll(running && !!cfg.roblox).then(ch => { if (ch) { lastUsersJson = ''; schedule(); } });
+  }
   const AFILE = 'activity.json';
   const ACT_PATH = path.join(dataDir, 'activity-data.json');
   let act = { music: { day: '', tracks: [] }, games: { days: {}, art: {} }, lastTick: 0 };
@@ -246,6 +255,9 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const m = guild && guild.members.cache.get(cfg.ownerId);
     const games = (hide().all || hide().games) ? [] : (m && m.presence ? m.presence.activities : []).filter(a => a.type === 0 && !isIgnored(a) && !isVpn(a)).map(a => a.name);
     { const sa = steamActivity(); if (sa && !games.some(g => g.toLowerCase() === sa.name.toLowerCase())) games.unshift(sa.name); }
+    { const running = games.some(g => /^roblox$/i.test(g)); pollRoblox(running);
+      const rn = rbx.gameName();
+      if (running && rn) { const i = games.findIndex(g => /^roblox$/i.test(g)); games[i] = rn; if (rbx.art()) act.games.art[rn] = rbx.art(); } }
     // Shinri Trial — режим Garry's Mod: когда трекер ставит свой статус, это одна игра, а не две
     if (games.some(g => /shinri/i.test(g))) { for (let i = games.length - 1; i >= 0; i--) if (/garry'?s\s*mod|^gmod$/i.test(games[i])) games.splice(i, 1); }
     const d = new Date().toLocaleDateString('sv-SE');
@@ -727,6 +739,10 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
         if (i < 0) i = u.activities.findIndex(a => a.vpn);        // игра — перед карточкой VPN
         if (i < 0) u.activities.push(sa); else u.activities.splice(i, 0, sa);
       }
+    }
+    {
+      const u = users[cfg.ownerId];
+      if (u) { pollRoblox(u.activities.some(isRoblox)); u.activities.forEach(a => rbx.enrich(a)); }
     }
     steady(users);
     trackMusic(users[cfg.ownerId]);
