@@ -38,3 +38,15 @@ assert.deepStrictEqual(d.chars.map(c => [c.name, c.matches]), [['Нагито К
 assert.strictEqual(d.matches[0].char, 'Кёко Киригири');
 assert.strictEqual(d.total.matches, 2);
 console.log('shinri ok', JSON.stringify(d).slice(0, 300));
+// таймер стадии
+{
+  let t = 0; const st = {}; const tr = createTracker(st, { now: () => t });
+  const go = a => { t += 60_000; tr.tick(a); };
+  go(A('Расследование · раунд 1', 'Кокичи Ома')); const s0 = t;
+  go(A('Расследование · раунд 1', 'Кокичи Ома'));
+  assert.strictEqual(tr.current().stage_since, s0);
+  go(A('Классный суд · раунд 1', 'Кокичи Ома'));
+  assert.strictEqual(tr.current().stage_since, t);
+  assert.strictEqual(tr.current().match_since, s0);
+  console.log('stage timer ok');
+}

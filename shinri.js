@@ -119,6 +119,9 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
     if (s.phase === 'match' || (s.phase === 'results' && c)) {
       if (!c) { store.cur = { start: t, last: t, chars: {}, ids: {}, round: null, stage: null, chapter: null, chapterName: null, results: false, uid: null }; changed = true; log('Shinri: матч начался'); }
       const cur = store.cur;
+      // когда началась текущая стадия (стадия + раунд); перерыв статуса больше чем на 3 минуты — это уже другая стадия
+      const sk = (s.stage || '') + '|' + (s.round || '');
+      if ((s.stage || s.round) && (sk !== cur.stageKey || t - cur.last > END_GRACE)) { cur.stageKey = sk; cur.stageSince = t; }
       const delta = Math.min(t - cur.last, 120_000);
       if (s.char) { cur.chars[s.char] = (cur.chars[s.char] || 0) + delta; if (s.charId) cur.ids[s.char] = s.charId; }
       else if (cur.lastChar) cur.chars[cur.lastChar] = (cur.chars[cur.lastChar] || 0) + delta;
@@ -149,7 +152,9 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
     const total = top.reduce((s, x) => ({ min: s.min + x.min, matches: s.matches + x.matches }), { min: 0, matches: 0 });
     return { days: KEEP_DAYS, matches: store.matches.slice(0, 5), chars: top.slice(0, 12), total: { min: Math.round(total.min), matches: total.matches } };
   }
-  return { tick, siteData };
+  // текущий матч для статуса на сайте: начало матча и текущей стадии
+  function current() { const c = store.cur; return c ? { match_since: c.start, stage_since: c.stageSince || c.start } : null; }
+  return { tick, siteData, current };
 }
 
 module.exports = { SHINRI_APP, CHAR_IDS, isShinri, parse, createTracker };

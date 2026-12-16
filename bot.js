@@ -710,7 +710,12 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     }
     steady(users);
     trackMusic(users[cfg.ownerId]);
-    try { trackShinri(users[cfg.ownerId]); } catch (e) { log('Shinri:', e.message); }
+    try {
+      trackShinri(users[cfg.ownerId]);
+      // для таймера стадии на сайте: когда начались матч и текущая стадия
+      const cur = shTracker.current(), sa = users[cfg.ownerId] && users[cfg.ownerId].activities.find(shinri.isShinri);
+      if (cur && sa) Object.assign(sa, { shinri: cur });
+    } catch (e) { log('Shinri:', e.message); }
     emit('people', { users, friends: friendList(), hide: hide() });
     const voice = voiceInfo();
     const usersJson = JSON.stringify([users, voice]);
