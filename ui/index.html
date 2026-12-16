@@ -137,6 +137,8 @@ h3::after{content:"";flex:1;height:1px;background:var(--line)}
 .seg button:hover{color:var(--fg)}
 .seg button.on{background:var(--acc);color:#04121a;font-weight:600}
 .rv{border:1px solid var(--line);padding:14px 16px;margin-bottom:10px;background:var(--panel)}
+.rv .rpl{margin-top:8px;padding:8px 12px;border-left:2px solid var(--acc,#66e0ff);color:var(--dim,#9aa4b2);font-size:13px}
+.rv .rpbox{margin-top:10px}.rv .rpbox textarea{width:100%;min-height:70px;font:inherit;padding:8px 10px;background:rgba(0,0,0,.25);color:inherit;border:1px solid var(--line);resize:vertical}
 .rv .top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .rv .st{color:#ffd36b;letter-spacing:2px}
 .rv .rp{font-size:12px;color:var(--acc);border:1px solid rgba(102,224,255,.3);padding:2px 8px}
@@ -415,7 +417,10 @@ const stars = n => '★'.repeat(n) + '☆'.repeat(5 - n);
 const when = t => new Date(t).toLocaleString('ru-RU', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
 function rvCard(r, pend){
   return `<div class="rv${pend ? ' pend' : ''}"><div class="top"><span class="st">${stars(r.stars)}</span><span class="rp">${esc(r.repo)}</span><span class="nm">${esc(r.name)}</span><time>${when(r.time)}</time></div>
-    <p>${esc(r.text)}</p><div class="btns">${pend ? `<button class="btn pri" data-rv="approve" data-id="${r.id}">Опубликовать</button>` : ''}<button class="btn" data-rv="delete" data-id="${r.id}">Удалить</button></div></div>`;
+    <p>${esc(r.text)}</p>${r.reply ? `<p class="rpl">💬 ${esc(r.reply.text)}</p>` : ''}
+    <div class="rpbox" id="rp-${r.id}" hidden><textarea maxlength="500" placeholder="Твой ответ под отзывом. Пусто — убрать ответ">${esc(r.reply ? r.reply.text : '')}</textarea>
+      <div class="btns"><button class="btn pri" data-rvsend="${r.id}">${pend ? 'Опубликовать с ответом' : 'Сохранить ответ'}</button><button class="btn" data-rvcancel="${r.id}">Отмена</button></div></div>
+    <div class="btns">${pend ? `<button class="btn pri" data-rv="approve" data-id="${r.id}">Опубликовать</button>` : ''}<button class="btn" data-rvreply="${r.id}">${r.reply ? 'Изменить ответ' : 'Ответить'}</button><button class="btn" data-rv="delete" data-id="${r.id}">Удалить</button></div></div>`;
 }
 function renderReviews(rv){
   if (!rv) return;
@@ -424,6 +429,10 @@ function renderReviews(rv){
   const c = $('rvCnt'); c.textContent = rv.pending.length; c.style.display = rv.pending.length ? '' : 'none';
 }
 document.addEventListener('click', async e => {
+  const o = e.target.closest('[data-rvreply]'), c = e.target.closest('[data-rvcancel]'), snd = e.target.closest('[data-rvsend]');
+  if (o || c){ const id = (o || c).dataset.rvreply || (o || c).dataset.rvcancel, bx = $('rp-' + id); if (bx){ bx.hidden = !o; if (o) bx.querySelector('textarea').focus(); } return; }
+  if (snd){ const id = snd.dataset.rvsend, t = $('rp-' + id).querySelector('textarea').value;
+    const ok = await cs.reviewReply(id, t); toast(!ok ? 'Бот не запущен или отзыва уже нет' : t.trim() ? 'Ответ появится на сайте через минуту' : 'Ответ убран', !ok); return; }
   const b = e.target.closest('[data-rv]'); if (!b) return;
   if (b.dataset.rv === 'delete' && !confirm('Удалить отзыв?')) return;
   const ok = await cs.reviewAction(b.dataset.id, b.dataset.rv);

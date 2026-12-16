@@ -5,7 +5,7 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { Client, GatewayIntentBits, Events, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const { Client, GatewayIntentBits, Events, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const { createGuard, cleanLine, cleanText, fingerprint } = require('./guard');
 const shinri = require('./shinri');
 const { createRoblox, isRoblox } = require('./roblox');
@@ -616,13 +616,33 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   let revDirty = true;
   const saveRev = () => { try { fs.writeFileSync(REV_PATH, JSON.stringify(rev)); } catch (e) {} revDirty = true; emit('reviews', rev); schedule(); };
   function reviewsFile() {
-    return JSON.stringify({ updated: Date.now(), reviews: rev.approved.map(({ id, repo, stars, text, name, time }) => ({ id, repo, stars, text, name, time })) });
+    return JSON.stringify({ updated: Date.now(), reviews: rev.approved.map(({ id, repo, stars, text, name, time, reply }) => ({ id, repo, stars, text, name, time, reply: reply || undefined })) });
   }
   const starsTxt = n => '★'.repeat(n) + '☆'.repeat(5 - n);
-  function reviewButtons(id) {
-    return [new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('rv:approve:' + id).setLabel('Опубликовать').setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId('rv:delete:' + id).setLabel('Удалить').setStyle(ButtonStyle.Danger))];
+  function reviewButtons(id, approved = false) {
+    const b = [];
+    if (!approved) b.push(new ButtonBuilder().setCustomId('rv:approve:' + id).setLabel('Опубликовать').setStyle(ButtonStyle.Success));
+    b.push(new ButtonBuilder().setCustomId('rv:reply:' + id).setLabel(approved ? 'Ответить' : 'Опубликовать и ответить').setStyle(ButtonStyle.Primary));
+    b.push(new ButtonBuilder().setCustomId('rv:delete:' + id).setLabel('Удалить').setStyle(ButtonStyle.Danger));
+    return [new ActionRowBuilder().addComponents(...b)];
+  }
+  const findRev = id => rev.pending.find(r => r.id === id) || rev.approved.find(r => r.id === id) || null;
+  // Ответ автора под отзывом на сайте. Неопубликованный отзыв при ответе публикуется. Пустой текст — убрать ответ.
+  async function reviewReply(id, text) {
+    const pi = rev.pending.findIndex(r => r.id === id);
+    if (pi >= 0) { const [r] = rev.pending.splice(pi, 1); rev.approved.unshift(r); log(`Отзыв на ${r.repo} опубликован`); }
+    const r = rev.approved.find(x => x.id === id);
+    if (!r) return false;
+    const t = cleanText(text, 500);
+    if (fingerprint(t).length) { r.reply = { text: t, time: Date.now() }; log(`Ответ на отзыв (${r.repo}) опубликован`); }
+    else { delete r.reply; log(`Ответ на отзыв (${r.repo}) убран`); }
+    saveRev();
+    if (r.dm) {
+      const ch = await client.channels.fetch(r.dm.ch).catch(() => null);
+      const msg = ch && await ch.messages.fetch(r.dm.msg).catch(() => null);
+      if (msg) msg.edit({ content: r.reply ? `✅ Опубликован · 💬 твой ответ: ${r.reply.text}` : '✅ Опубликован на сайте', components: reviewButtons(r.id, true) }).catch(() => {});
+    }
+    return true;
   }
   async function ownerDM() {
     const me = await client.users.fetch(String(cfg.ownerId)).catch(() => null);
@@ -665,7 +685,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     if (r.dm) {                                // убрать кнопки в личке
       const ch = await client.channels.fetch(r.dm.ch).catch(() => null);
       const msg = ch && await ch.messages.fetch(r.dm.msg).catch(() => null);
-      if (msg) msg.edit({ content: action === 'approve' ? '✅ Опубликован на сайте' : '🗑 Удалён', components: [] }).catch(() => {});
+      if (msg) msg.edit({ content: action === 'approve' ? '✅ Опубликован на сайте' : '🗑 Удалён', components: action === 'approve' ? reviewButtons(r.id, true) : [] }).catch(() => {});
     }
     return true;
   }
@@ -1019,11 +1039,27 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   });
 
   client.on(Events.InteractionCreate, async i => {
+    // ответ из окна ввода
+    if (i.isModalSubmit() && i.customId.startsWith('rvm:')) {
+      if (i.user.id !== String(cfg.ownerId)) return;
+      const id = i.customId.slice(4), text = i.fields.getTextInputValue('text');
+      const ok = await reviewReply(id, text);
+      return i.reply({ content: !ok ? 'Этого отзыва уже нет.' : fingerprint(cleanText(text, 500)).length ? '💬 Ответ появится на сайте через минуту.' : 'Ответ убран.', ephemeral: true }).catch(() => {});
+    }
     if (!i.isButton() || !i.customId.startsWith('rv:')) return;
     if (i.user.id !== String(cfg.ownerId)) return i.reply({ content: 'Это может сделать только владелец сайта.', ephemeral: true }).catch(() => {});
     const [, action, id] = i.customId.split(':');
+    if (action === 'reply') {
+      const r = findRev(id);
+      if (!r) return i.reply({ content: 'Этого отзыва уже нет.', ephemeral: true }).catch(() => {});
+      const input = new TextInputBuilder().setCustomId('text').setLabel(`Ответ на отзыв · ${r.repo}`.slice(0, 45)).setStyle(TextInputStyle.Paragraph)
+        .setMaxLength(500).setRequired(false).setPlaceholder('Пусто — убрать ответ');
+      if (r.reply && r.reply.text) input.setValue(r.reply.text);
+      return i.showModal(new ModalBuilder().setCustomId('rvm:' + id).setTitle('Ответ на сайте').addComponents(new ActionRowBuilder().addComponents(input))).catch(e => log('Окно ответа не открылось:', e.message));
+    }
     const ok = await reviewAction(id, action);
-    await i.update({ content: !ok ? 'Этого отзыва уже нет.' : action === 'approve' ? '✅ Опубликован на сайте' : '🗑 Удалён', components: [] }).catch(() => {});
+    await i.update({ content: !ok ? 'Этого отзыва уже нет.' : action === 'approve' ? '✅ Опубликован на сайте' : '🗑 Удалён',
+      components: ok && action === 'approve' ? reviewButtons(id, true) : [] }).catch(() => {});
   });
   client.on(Events.VoiceStateUpdate, (o, n) => {
     if (!guild || (n.guild && n.guild.id !== guild.id)) return;
@@ -1087,7 +1123,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   // Поменялись «не показывать» или имена друзей — сразу выложить.
   function refresh() { lastUsersJson = ''; actDirty = true; if (guild) publish(true); }
 
-  return { start, stop, refresh, reviewAction, reviews: () => rev };
+  return { start, stop, refresh, reviewAction, reviewReply, reviews: () => rev };
 }
 
 module.exports = { createBot, checkConfig };

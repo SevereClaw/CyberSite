@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('cs', {
   exportConfig: () => ipcRenderer.invoke('export'),
   restart: () => ipcRenderer.invoke('restart'),
   reviewAction: (id, a) => ipcRenderer.invoke('reviewAction', id, a),
+  reviewReply: (id, text) => ipcRenderer.invoke('reviewReply', id, text),
   setHide: h => ipcRenderer.invoke('setHide', h),
   onCfg: cb => ipcRenderer.on('cfg', (_e, c) => cb(c)),
   open: url => ipcRenderer.invoke('open', url),

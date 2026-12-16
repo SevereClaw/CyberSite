@@ -290,6 +290,7 @@ ipcMain.handle('export', async () => {
 });
 ipcMain.handle('restart', () => startBot());
 ipcMain.handle('reviewAction', async (_e, id, action) => bot ? bot.reviewAction(id, action) : false);
+ipcMain.handle('reviewReply', async (_e, id, text) => bot ? bot.reviewReply(id, text) : false);
 ipcMain.handle('setHide', (_e, h) => { setHide(h); return cfg; });
 ipcMain.handle('open', (_e, url) => { if (/^https?:/.test(url)) shell.openExternal(url); });
 ipcMain.handle('openData', () => shell.openPath(DATA));
