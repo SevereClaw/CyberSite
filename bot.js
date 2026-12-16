@@ -7,6 +7,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { Client, GatewayIntentBits, Events, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { createGuard, cleanLine, cleanText, fingerprint } = require('./guard');
+const shinri = require('./shinri');
 
 const clean = v => String(v || '').trim().replace(/^["'`]+|["'`]+$/g, '').replace(/^Bot\s+/i, '').replace(/\s+/g, '');
 
@@ -128,7 +129,8 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
         state: isLyric(a.state) ? null : (a.state || null),
         application_id: a.applicationId || null,
         timestamps: a.timestamps ? { start: ms(a.timestamps.start), end: ms(a.timestamps.end) } : null,
-        assets: a.assets ? { large_image: a.assets.largeImage || null, large_text: a.assets.largeText || null } : null,
+        assets: a.assets ? { large_image: a.assets.largeImage || null, large_text: a.assets.largeText || null,
+                             small_image: a.assets.smallImage || null, small_text: a.assets.smallText || null } : null,
         lyric_mode: (isLyric(a.details) || isLyric(a.state)) || undefined,
         art: a.type === 0 && !isVpn(a) ? (lookupArt(a.name), artCache.get(a.name) || null) : undefined,
       })),
@@ -201,7 +203,17 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   try { act = Object.assign(act, JSON.parse(fs.readFileSync(ACT_PATH, 'utf8'))); } catch (e) {}
   let actDirty = true, lastTrackKey = '', tickN = 0, lastGamesKey = '';
   const saveAct = () => { try { fs.writeFileSync(ACT_PATH, JSON.stringify(act)); } catch (e) {} };
-  if (act.music && Array.isArray(act.music.tracks)) act.music.tracks = act.music.tracks.filter(t => t && t.title && !/^\s*[♪♫🎵🎶]/.test(t.title));
+  // Видео, открытые в плеере (клипы Medal, записи экрана), — не музыка
+  const VIDEO_RE = /\.(mp4|m4v|mkv|webm|mov|avi|wmv|flv|ts|3gp)\b|^medal\s*tv|^(clip|replay|recording|запись)[\s_-]*\d/i;
+  const isVideoFile = (...ts) => ts.some(t => typeof t === 'string' && VIDEO_RE.test(t.trim()));
+  if (act.music && Array.isArray(act.music.tracks)) act.music.tracks = act.music.tracks.filter(t => t && t.title && !/^\s*[♪♫🎵🎶]/.test(t.title) && !isVideoFile(t.title, t.artist));
+  // Shinri Trial: матчи и персонажи (статус ставит Shinri Tracker)
+  act.shinri = act.shinri || {};
+  const shTracker = shinri.createTracker(act.shinri, { log });
+  function trackShinri(u) {
+    const a = u && !hide().all && !hide().games ? u.activities.find(shinri.isShinri) : null;
+    if (shTracker.tick(a || null)) { actDirty = true; saveAct(); schedule(); }
+  }
   function coverOf(a) {
     const img = a.assets && a.assets.large_image;
     if (!img) return null;
@@ -212,7 +224,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   function trackMusic(u) {
     const d = new Date().toLocaleDateString('sv-SE');
     if (act.music.day !== d) { act.music = { day: d, tracks: [] }; actDirty = true; }
-    const a = u && u.activities.find(x => x.type === 2 && x.details);   // без названия (строка 1 — текст песни) не записываем
+    const a = u && u.activities.find(x => x.type === 2 && x.details && !isVideoFile(x.details, x.state));   // без названия (строка 1 — текст песни) и видео не записываем
     if (!a) { lastTrackKey = ''; return; }
     const key = [a.name, a.details, a.state].join('|');
     if (key === lastTrackKey) return;
@@ -232,6 +244,8 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const m = guild && guild.members.cache.get(cfg.ownerId);
     const games = (hide().all || hide().games) ? [] : (m && m.presence ? m.presence.activities : []).filter(a => a.type === 0 && !isIgnored(a) && !isVpn(a)).map(a => a.name);
     { const sa = steamActivity(); if (sa && !games.some(g => g.toLowerCase() === sa.name.toLowerCase())) games.unshift(sa.name); }
+    // Shinri Trial — режим Garry's Mod: когда трекер ставит свой статус, это одна игра, а не две
+    if (games.some(g => /shinri/i.test(g))) { for (let i = games.length - 1; i >= 0; i--) if (/garry'?s\s*mod|^gmod$/i.test(games[i])) games.splice(i, 1); }
     const d = new Date().toLocaleDateString('sv-SE');
     if (games.length && delta) {
       const day = act.games.days[d] = act.games.days[d] || {};
@@ -243,6 +257,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     }
     const old = new Date(now - 14 * 864e5).toLocaleDateString('sv-SE');
     for (const k of Object.keys(act.games.days)) if (k < old) delete act.games.days[k];
+    try { trackShinri(m ? privacy(snapshotUser(m)) : null); } catch (e) { log('Shinri:', e.message); }
     saveAct();
     const gk = games.join('|');
     if (gk !== lastGamesKey || (games.length && ++tickN % 5 === 0)) { lastGamesKey = gk; actDirty = true; schedule(); }
@@ -255,7 +270,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     }
     const used = new Set(days.flatMap(x => Object.keys(x.games)));
     const art = Object.fromEntries(Object.entries(act.games.art).filter(([k]) => used.has(k)));
-    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art }, youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null });
+    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art }, shinri: shTracker.siteData(), youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null });
   }
   let gameTimer = null;
 
@@ -695,6 +710,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     }
     steady(users);
     trackMusic(users[cfg.ownerId]);
+    try { trackShinri(users[cfg.ownerId]); } catch (e) { log('Shinri:', e.message); }
     emit('people', { users, friends: friendList(), hide: hide() });
     const voice = voiceInfo();
     const usersJson = JSON.stringify([users, voice]);
