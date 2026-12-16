@@ -82,7 +82,34 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
   store.matches = Array.isArray(store.matches) ? store.matches : [];
   store.days = store.days && typeof store.days === 'object' ? store.days : {};
   store.cur = store.cur || null;
+  store.ach = store.ach && typeof store.ach === 'object' ? store.ach : {};
   let changed = false;
+  const dayKeyOf = t => new Date(t).toLocaleDateString('sv-SE');
+  // вечер — с 17:00 до 05:00 следующего дня (матчи после полуночи — тот же вечер)
+  const eveningOf = t => { const d = new Date(t); if (d.getHours() >= 17 || d.getHours() < 5) return dayKeyOf(t - 5 * 3600e3); return null; };
+  // Счётчики за всё время (для достижений). Первый запуск — собираем из того, что уже есть.
+  if (!store.life) {
+    const life = store.life = { matches: 0, min: 0, chars: {}, maxRound: 0, results: 0, evenings: {}, days: {}, night: 0, firstAt: null };
+    for (const [d, day] of Object.entries(store.days)) for (const [n, e] of Object.entries(day)) {
+      const c = life.chars[n] = life.chars[n] || { n: 0, min: 0, id: e.id || null };
+      c.n += e.matches; c.min += e.min; life.matches += e.matches; life.min += e.min; life.days[d] = (life.days[d] || 0) + e.min;
+    }
+    for (const m of store.matches) { life.maxRound = Math.max(life.maxRound, m.round || 0); if (m.results) life.results++; const ev = eveningOf(m.start); if (ev) life.evenings[ev] = (life.evenings[ev] || 0) + 1;
+      if (!life.firstAt || m.start < life.firstAt) life.firstAt = m.start; }
+  }
+  function lifeAdd(m, chars) {
+    const L = store.life;
+    L.matches++; L.firstAt = L.firstAt || m.start;
+    for (const [n, ms] of chars) { const c = L.chars[n] = L.chars[n] || { n: 0, min: 0, id: null }; c.min = Math.round((c.min + ms / 60_000) * 10) / 10; if (n === m.char) c.n++; if (!c.id && m.ids && m.ids[n]) c.id = m.ids[n]; }
+    const dur = (m.end - m.start) / 60_000; L.min = Math.round((L.min + dur) * 10) / 10;
+    const dk = dayKeyOf(m.start); L.days[dk] = Math.round(((L.days[dk] || 0) + dur) * 10) / 10;
+    L.maxRound = Math.max(L.maxRound, m.round || 0); if (m.results) L.results++;
+    const ev = eveningOf(m.start); if (ev) L.evenings[ev] = (L.evenings[ev] || 0) + 1;
+    const h = new Date(m.end).getHours(); if (h >= 2 && h < 6) L.night++;
+    // старые дни и вечера не копим бесконечно: для достижений важен только максимум
+    const keep = o => { const ks = Object.keys(o).sort(); if (ks.length > 120) { const best = Math.max(...ks.map(k => o[k])); for (const k of ks.slice(0, ks.length - 120)) delete o[k]; o._best = Math.max(o._best || 0, best); } };
+    keep(L.days); keep(L.evenings);
+  }
 
   const dayKey = t => new Date(t).toLocaleDateString('sv-SE');
   function finish(t, why) {
@@ -95,6 +122,7 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
     const m = { start: c.start, end: c.last || t, char: main, charId: c.ids[main] || null, chars: chars.map(([n]) => n),
       round: c.round || null, chapter: c.chapter || null, chapterName: c.chapterName || null, stage: c.stage || null,
       results: !!c.results, uid: c.uid || null, ids: c.ids, timeline: (c.timeline || []).slice(-40) };
+    lifeAdd(m, chars);
     store.matches.unshift(m);
     store.matches.length = Math.min(store.matches.length, KEEP_MATCHES);
     const d = dayKey(m.start);
@@ -160,11 +188,43 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
   }
   function siteData(t = now()) {
     const m = topChars(t, KEEP_DAYS), w = topChars(t, 7);
-    return { days: KEEP_DAYS, matches: store.matches.slice(0, 5), chars: m.chars, total: m.total, week: w, uid: store.uid || null };
+    return { days: KEEP_DAYS, matches: store.matches.slice(0, 5), chars: m.chars, total: m.total, week: w, uid: store.uid || null,
+             achievements: achievements(store, t), life: { matches: store.life.matches, min: Math.round(store.life.min) } };
   }
   // текущий матч для статуса на сайте: начало матча и текущей стадии
   function current() { const c = store.cur; return c ? { match_since: c.start, stage_since: c.stageSince || c.start } : null; }
-  return { tick, siteData, current };
+  return { tick, siteData, current, achievements: () => achievements(store, now()) };
+}
+
+// ---------- достижения: считаются по счётчикам за всё время, дата получения запоминается ----------
+const maxOf = o => Math.max(0, o._best || 0, ...Object.entries(o || {}).filter(([k]) => k !== '_best').map(([, v]) => v));
+function achievements(store, t = Date.now()) {
+  const L = store.life || { matches: 0, min: 0, chars: {}, maxRound: 0, results: 0, evenings: {}, days: {}, night: 0 };
+  const top = Object.entries(L.chars).sort((a, b) => b[1].n - a[1].n || b[1].min - a[1].min)[0];
+  const topN = top ? top[1].n : 0, topName = top ? top[0] : null;
+  const variety = Object.values(L.chars).filter(c => c.n > 0).length;
+  const list = [
+    ['first', '⚖️', 'Первый суд', 'Сыграть первый матч', L.matches, 1],
+    ['m10', '🎲', 'Завсегдатай', '10 матчей', L.matches, 10],
+    ['m50', '🎓', 'Выпускник Академии', '50 матчей', L.matches, 50],
+    ['m100', '👑', 'Абсолютный ученик', '100 матчей', L.matches, 100],
+    ['char10', '💞', 'Верный выбор', topName ? `10 матчей за ${topName}` : '10 матчей за одного персонажа', topN, 10, topName && top[1].id],
+    ['char30', '🫀', 'Одержимость', topName ? `30 матчей за ${topName}` : '30 матчей за одного персонажа', topN, 30, topName && top[1].id],
+    ['round3', '🔍', 'Следователь', 'Дойти до 3 раунда', L.maxRound, 3],
+    ['round5', '🗝️', 'Выживший', 'Дойти до 5 раунда', L.maxRound, 5],
+    ['evening3', '🌙', 'Вечер суда', '3 матча за вечер', maxOf(L.evenings), 3],
+    ['evening6', '🌌', 'До рассвета', '6 матчей за вечер', maxOf(L.evenings), 6],
+    ['day3h', '⏳', 'Марафон', '3 часа в Shinri за день', Math.floor(maxOf(L.days)), 180],
+    ['var5', '🎭', 'Многоликий', 'Сыграть за 5 разных персонажей', variety, 5],
+    ['var15', '🃏', 'Тысяча лиц', 'Сыграть за 15 разных персонажей', variety, 15],
+    ['results10', '🏁', 'До конца', 'Доиграть 10 матчей до итогов', L.results, 10],
+    ['night', '🦉', 'Ночная смена', 'Закончить матч между 2 и 6 часами ночи', L.night, 1],
+  ];
+  return list.map(([id, icon, title, desc, cur, goal, charId]) => {
+    const done = cur >= goal;
+    if (done && !store.ach[id]) store.ach[id] = t;
+    return { id, icon, title, desc, done, at: store.ach[id] || null, progress: [Math.min(cur, goal), goal], charId: charId || null };
+  });
 }
 
 // Профиль на Shinri Reviews: рейтинг, отзывы, персонажи по версии сайта.

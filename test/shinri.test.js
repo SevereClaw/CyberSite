@@ -71,3 +71,15 @@ console.log('shinri ok', JSON.stringify(d).slice(0, 300));
   await assert.rejects(fetchProfile('999', { fetch: async () => ({ ok: false, status: 401 }) }), e => e.status === 401);
   console.log('profile ok');
 })().catch(e => { console.error(e); process.exit(1); });
+// достижения
+{
+  let t = new Date(2026, 11, 16, 20, 0).getTime(); const st = {}; const tr = createTracker(st, { now: () => t });
+  const play = (ch, rounds) => { for (let i = 0; i < 6; i++) { t += 60_000; tr.tick(A('Расследование · раунд ' + Math.min(rounds, 1 + i), ch + ' · UID 1')); } t += 60_000; tr.tick(A('Итоги матча', ch)); t += 10 * 60_000; tr.tick(A('Ищет игру', null)); };
+  play('Нагито Комаэда', 3); play('Нагито Комаэда', 2); play('Кокичи Ома', 5);
+  const a = Object.fromEntries(tr.achievements().map(x => [x.id, x]));
+  assert.ok(a.first.done && a.round3.done && a.round5.done && a.evening3.done);
+  assert.ok(!a.m10.done); assert.deepStrictEqual(a.m10.progress, [3, 10]);
+  assert.strictEqual(a.char10.desc, '10 матчей за Нагито Комаэда'); assert.deepStrictEqual(a.char10.progress, [2, 10]);
+  assert.ok(a.first.at > 0);
+  console.log('achievements ok');
+}
