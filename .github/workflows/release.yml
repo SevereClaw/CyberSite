@@ -31,10 +31,12 @@ jobs:
           node --check shinri.js
           node --check roblox.js
           node --check og.js
+          node --check clips.js
           node test/guard.test.js
           node test/shinri.test.js
           node test/roblox.test.js
           node test/og.test.js
+          node test/clips.test.js
       - name: Сборка установщика
         env:
           GH_TOKEN: ${{ github.token }}

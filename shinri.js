@@ -94,7 +94,7 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
     const main = chars.length ? chars[0][0] : null;
     const m = { start: c.start, end: c.last || t, char: main, charId: c.ids[main] || null, chars: chars.map(([n]) => n),
       round: c.round || null, chapter: c.chapter || null, chapterName: c.chapterName || null, stage: c.stage || null,
-      results: !!c.results, uid: c.uid || null };
+      results: !!c.results, uid: c.uid || null, ids: c.ids, timeline: (c.timeline || []).slice(-40) };
     store.matches.unshift(m);
     store.matches.length = Math.min(store.matches.length, KEEP_MATCHES);
     const d = dayKey(m.start);
@@ -129,6 +129,11 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
       if (s.char) cur.lastChar = s.char;
       if (s.round && +s.round > (+cur.round || 0)) { cur.round = +s.round; changed = true; }
       if (s.stage && s.stage !== cur.stage) { cur.stage = s.stage; changed = true; }
+      // ход матча: кто, какая стадия, какой раунд — по времени (для подписи клипов)
+      cur.timeline = cur.timeline || [];
+      const lp = cur.timeline[cur.timeline.length - 1];
+      if (!lp || lp.char !== (s.char || lp.char) || lp.stage !== (s.stage || lp.stage) || lp.round !== (+s.round || lp.round))
+        { cur.timeline.push({ t, char: s.char || (lp && lp.char) || null, stage: s.stage || (lp && lp.stage) || null, round: +s.round || (lp && lp.round) || null }); if (cur.timeline.length > 60) cur.timeline.shift(); }
       if (s.chapter) { cur.chapter = +s.chapter; cur.chapterName = s.chapterName || cur.chapterName; }
       if (s.uid) { cur.uid = s.uid; if (store.uid !== s.uid) { store.uid = s.uid; changed = true; } }
       cur.last = t;

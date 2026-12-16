@@ -10,6 +10,7 @@ const { createGuard, cleanLine, cleanText, fingerprint } = require('./guard');
 const shinri = require('./shinri');
 const { createRoblox, isRoblox } = require('./roblox');
 const { createOg } = require('./og');
+const clipsLib = require('./clips');
 
 const clean = v => String(v || '').trim().replace(/^["'`]+|["'`]+$/g, '').replace(/^Bot\s+/i, '').replace(/\s+/g, '');
 
@@ -58,7 +59,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   const hhmm = t => new Date(t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
   const client = new Client({
-    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildPresences, GatewayIntentBits.GuildVoiceStates],
+    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildPresences, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages],
   });
 
   const ms = d => (d ? new Date(d).getTime() : undefined);
@@ -285,7 +286,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     }
     const used = new Set(days.flatMap(x => Object.keys(x.games)));
     const art = Object.fromEntries(Object.entries(act.games.art).filter(([k]) => used.has(k)));
-    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null }), youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null });
+    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null }), clips: act.clips || null, youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null });
   }
   let gameTimer = null;
 
@@ -487,6 +488,28 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   // «живое» превью ссылки на сайт (og.jpg в репозитории сайта)
   act.og = act.og || {};
   const ogLive = createOg({ cfg, gh: (m, u, b) => gh(m, u, b), log, shinri, store: act.og, save: () => saveAct() });
+  // ---------- «Моменты»: клипы MidnightClips из канала Discord ----------
+  let clipsTimer = null, clipsNote = '';
+  const clipsChannelId = () => { const v = String(cfg.clipsChannel || '').trim(); const m = v.match(/(\d{17,20})\/?$/); return m ? m[1] : null; };
+  async function fetchClips() {
+    const id = clipsChannelId();
+    if (!id) { if (act.clips) { act.clips = null; actDirty = true; schedule(); } return; }
+    try {
+      const ch = await client.channels.fetch(id);
+      const msgs = [...(await ch.messages.fetch({ limit: 60 })).values()];
+      const withFiles = msgs.filter(m => m.attachments && m.attachments.size);
+      if (msgs.length && !withFiles.length && msgs.some(m => m.webhookId))
+        { if (clipsNote !== 'intent') { clipsNote = 'intent'; log('Моменты: Discord прячет файлы сообщений от бота — включи «Message Content Intent» на вкладке Bot в Discord Developer Portal'); } return; }
+      const list = clipsLib.fromMessages(msgs, { matches: (act.shinri && act.shinri.matches) || [], cur: act.shinri && act.shinri.cur, limit: 12 });
+      const was = JSON.stringify((act.clips || []).map(c => [c.id, c.char]));
+      act.clips = list; actDirty = true;
+      if (JSON.stringify(list.map(c => [c.id, c.char])) !== was) log(`Моменты: клипов на сайте — ${list.length}`);
+      clipsNote = ''; saveAct(); schedule();
+    } catch (e) {
+      const note = /Missing Access|Unknown Channel|Missing Permissions/i.test(e.message) ? 'бот не видит канал — добавь ему право «Читать историю сообщений» в этом канале' : e.message;
+      if (note !== clipsNote) { clipsNote = note; log('Моменты:', note); }
+    }
+  }
   let commitsTimer = null, ghLogin = null;
   async function fetchCommits() {
     if (cfg.commits === false) { if (act.commits) { act.commits = null; actDirty = true; schedule(); } return; }
@@ -619,8 +642,53 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   try { rev = Object.assign(rev, JSON.parse(fs.readFileSync(REV_PATH, 'utf8'))); } catch (e) {}
   let revDirty = true;
   const saveRev = () => { try { fs.writeFileSync(REV_PATH, JSON.stringify(rev)); } catch (e) {} revDirty = true; emit('reviews', rev); schedule(); };
+  // ---------- анонимные вопросы: приходят в личку, ответ — кнопкой, пара «вопрос — ответ» уходит на сайт ----------
+  const ASK_PATH = path.join(dataDir, 'asks-data.json');
+  let asks = { pending: [], answered: [] };
+  try { asks = Object.assign(asks, JSON.parse(fs.readFileSync(ASK_PATH, 'utf8'))); } catch (e) {}
+  const saveAsks = () => { try { fs.writeFileSync(ASK_PATH, JSON.stringify(asks)); } catch (e) {} revDirty = true; emit('asks', asks); schedule(); };
+  const askButtons = id => [new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('ask:reply:' + id).setLabel('Ответить').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('ask:delete:' + id).setLabel('Удалить').setStyle(ButtonStyle.Danger))];
+  async function onAsk(m) {
+    const text = cleanText(m.text, 500), fp = fingerprint(text);
+    if (fp.length < 3) return;
+    if ([...asks.pending, ...asks.answered].some(a => fingerprint(a.q) === fp)) return log('Вопрос: такой уже есть, пропускаю');
+    if (asks.pending.length >= 50) return log('Вопросов без ответа слишком много (50), новые не принимаю — разбери очередь');
+    if (!guard.allow('ask') || !guard.allow('askDay')) return;
+    const a = { id: crypto.randomBytes(5).toString('hex'), q: text, qt: Date.now(), vid: m.vid || null };
+    asks.pending.unshift(a); saveAsks();
+    log('Новый анонимный вопрос');
+    emit('visit', { text: 'Анонимный вопрос', time: Date.now() });
+    const dm = await ownerDM(); if (!dm) return;
+    const msg = await dm.send({ embeds: [new EmbedBuilder().setColor(0x66e0ff).setTitle('❓ Анонимный вопрос с сайта').setDescription(text)
+      .setFooter({ text: 'на сайте появится вместе с твоим ответом' }).setTimestamp(new Date(a.qt))], components: askButtons(a.id) })
+      .catch(e => { log('Не смог прислать вопрос в личку:', e.message); return null; });
+    if (msg) { a.dm = { ch: msg.channelId, msg: msg.id }; saveAsks(); }
+  }
+  async function askAction(id, action, answer) {
+    const pi = asks.pending.findIndex(a => a.id === id), ai = asks.answered.findIndex(a => a.id === id);
+    const a = pi >= 0 ? asks.pending[pi] : ai >= 0 ? asks.answered[ai] : null;
+    if (!a) return false;
+    if (action === 'delete') { if (pi >= 0) asks.pending.splice(pi, 1); else asks.answered.splice(ai, 1); log('Вопрос удалён'); }
+    else if (action === 'answer') {
+      const t = cleanText(answer, 800);
+      if (!fingerprint(t).length) return false;
+      a.a = t; a.at = Date.now();
+      if (pi >= 0) { asks.pending.splice(pi, 1); asks.answered.unshift(a); }
+      asks.answered.length = Math.min(asks.answered.length, 40);
+      log('Ответ на вопрос опубликован');
+    } else return false;
+    saveAsks();
+    if (a.dm) {
+      const ch = await client.channels.fetch(a.dm.ch).catch(() => null);
+      const msg = ch && await ch.messages.fetch(a.dm.msg).catch(() => null);
+      if (msg) msg.edit({ content: action === 'delete' ? '🗑 Удалён' : '💬 Ответ на сайте: ' + a.a, components: action === 'delete' ? [] : askButtons(a.id) }).catch(() => {});
+    }
+    return true;
+  }
   function reviewsFile() {
-    return JSON.stringify({ updated: Date.now(), reviews: rev.approved.map(({ id, repo, stars, text, name, time, reply }) => ({ id, repo, stars, text, name, time, reply: reply || undefined })) });
+    return JSON.stringify({ updated: Date.now(), asks: asks.answered.map(({ id, q, a, qt, at }) => ({ id, q, a, qt, at })), reviews: rev.approved.map(({ id, repo, stars, text, name, time, reply }) => ({ id, repo, stars, text, name, time, reply: reply || undefined })) });
   }
   const starsTxt = n => '★'.repeat(n) + '☆'.repeat(5 - n);
   function reviewButtons(id, approved = false) {
@@ -933,7 +1001,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   }
 
   // ---------- приём событий с сайта через ntfy ----------
-  const FLOOD_RU = { visit: 'заходов', who: 'ответов на опрос', review: 'отзывов', reviewDay: 'отзывов сверх суточного лимита', login: 'попыток отметиться' };
+  const FLOOD_RU = { visit: 'заходов', who: 'ответов на опрос', review: 'отзывов', reviewDay: 'отзывов сверх суточного лимита', login: 'попыток отметиться', ask: 'вопросов', askDay: 'вопросов сверх суточного лимита' };
   const guard = createGuard({ onFlood: (by, total) => {
     const parts = Object.entries(by).map(([k, n]) => `${FLOOD_RU[k] || k}: ${n}`).join(', ');
     log(`Похоже, в канал сайта шлют спам — отбросил лишнее (${parts})`);
@@ -970,6 +1038,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
             if (m.t === 'visit') onVisit(m);
             else if (m.t === 'who') onWho(m);
             else if (m.t === 'review') onReview(m);
+            else if (m.t === 'ask') onAsk(m);
             else if (m.t === 'login' && (m.via === 'discord' || m.via === 'telegram')) {
               if (!guard.allow('login')) continue;
               if (m.via === 'discord') onDiscordLogin(m.code); else onTelegramLogin(m.user);
@@ -1031,7 +1100,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     await client.application.fetch().catch(() => {});
     await publish(true);
     hbTimer = setInterval(() => publish(true), HEARTBEAT);
-    emit('reviews', rev);
+    emit('reviews', rev); emit('asks', asks);
     guardTimer = setInterval(() => guard.report(), 5 * 60_000);
     gameTimer = setInterval(gameTick, 60_000); gameTick();
     ytTimer = setInterval(fetchYouTube, 30 * 60_000); setTimeout(fetchYouTube, 8_000);
@@ -1040,6 +1109,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     steamNowTimer = setInterval(fetchSteamNow, 180_000); setTimeout(fetchSteamNow, 6_000);
     commitsTimer = setInterval(fetchCommits, 20 * 60_000); setTimeout(fetchCommits, 20_000);
     shinriTimer = setInterval(fetchShinriProfile, 20 * 60_000); setTimeout(fetchShinriProfile, 24_000);
+    clipsTimer = setInterval(fetchClips, 10 * 60_000); setTimeout(fetchClips, 10_000);
     listen();
   });
 
@@ -1050,6 +1120,21 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       const id = i.customId.slice(4), text = i.fields.getTextInputValue('text');
       const ok = await reviewReply(id, text);
       return i.reply({ content: !ok ? 'Этого отзыва уже нет.' : fingerprint(cleanText(text, 500)).length ? '💬 Ответ появится на сайте через минуту.' : 'Ответ убран.', ephemeral: true }).catch(() => {});
+    }
+    if (i.isModalSubmit() && i.customId.startsWith('askm:')) {
+      if (i.user.id !== String(cfg.ownerId)) return;
+      const ok = await askAction(i.customId.slice(5), 'answer', i.fields.getTextInputValue('text'));
+      return i.reply({ content: ok ? '💬 Ответ появится на сайте через минуту.' : 'Этого вопроса уже нет или ответ пустой.', ephemeral: true }).catch(() => {});
+    }
+    if (i.isButton() && i.customId.startsWith('ask:')) {
+      if (i.user.id !== String(cfg.ownerId)) return i.reply({ content: 'Это может сделать только владелец сайта.', ephemeral: true }).catch(() => {});
+      const [, action, id] = i.customId.split(':');
+      const a = asks.pending.find(x => x.id === id) || asks.answered.find(x => x.id === id);
+      if (!a) return i.update({ content: 'Этого вопроса уже нет.', components: [] }).catch(() => {});
+      if (action === 'delete') { await askAction(id, 'delete'); return i.update({ content: '🗑 Удалён', components: [] }).catch(() => {}); }
+      const input = new TextInputBuilder().setCustomId('text').setLabel('Твой ответ').setStyle(TextInputStyle.Paragraph).setMaxLength(800).setRequired(true);
+      if (a.a) input.setValue(a.a);
+      return i.showModal(new ModalBuilder().setCustomId('askm:' + id).setTitle('Ответ на вопрос').addComponents(new ActionRowBuilder().addComponents(input))).catch(e => log('Окно ответа не открылось:', e.message));
     }
     if (!i.isButton() || !i.customId.startsWith('rv:')) return;
     if (i.user.id !== String(cfg.ownerId)) return i.reply({ content: 'Это может сделать только владелец сайта.', ephemeral: true }).catch(() => {});
@@ -1071,6 +1156,8 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const mine = voiceChan;
     if (n.id === cfg.ownerId || o.channelId === mine || n.channelId === mine) schedule();
   });
+  // новый клип в канале MidnightClips — обновить «Моменты» сразу, не дожидаясь проверки раз в 10 минут
+  client.on(Events.MessageCreate, m => { if (m.channelId === clipsChannelId() && m.webhookId) setTimeout(fetchClips, 5_000); });
   client.on(Events.PresenceUpdate, (_old, p) => { if (p.guild && p.guild.id === guild?.id && IDS.includes(p.userId)) schedule(); });
   client.on(Events.UserUpdate, (_old, u) => { if (IDS.includes(u.id)) schedule(); });
   client.on(Events.GuildMemberAdd, m => { if (IDS.includes(m.id)) schedule(); });
@@ -1116,7 +1203,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     clearInterval(tgTimer);
     clearInterval(steamTimer);
     clearInterval(steamNowTimer);
-    clearInterval(commitsTimer); clearInterval(shinriTimer);
+    clearInterval(commitsTimer); clearInterval(shinriTimer); clearInterval(clipsTimer);
     try { gameTick(); } catch (e) {}
     clearTimeout(timer);
     if (ntfyAbort) ntfyAbort.abort();
@@ -1128,7 +1215,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   // Поменялись «не показывать» или имена друзей — сразу выложить.
   function refresh() { lastUsersJson = ''; actDirty = true; if (guild) publish(true); }
 
-  return { start, stop, refresh, reviewAction, reviewReply, reviews: () => rev };
+  return { start, stop, refresh, reviewAction, reviewReply, askAction, reviews: () => rev, asks: () => asks };
 }
 
 module.exports = { createBot, checkConfig };

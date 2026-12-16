@@ -1,0 +1,16 @@
+const assert = require('assert');
+const { parseName, fromMessages } = require('../clips.js');
+let p = parseName("Garry's Mod 2026-12-16 15-20-11.mp4");
+assert.strictEqual(p.game, "Garry's Mod"); assert.strictEqual(new Date(p.time).getHours(), 15);
+assert.strictEqual(parseName('Монтаж 2026-12-16 15-20-11.mp4').kind, 'montage');
+assert.strictEqual(parseName('Shinri Trial запись 2026-12-16 15-20-11 (2).mp4').kind, 'record');
+assert.strictEqual(parseName('random.mp4').game, null);
+const t = new Date(2026, 11, 16, 15, 20, 11).getTime();
+const matches = [{ start: t - 10 * 60e3, end: t + 5 * 60e3, char: 'Нагито Комаэда', charId: 'character2_2', ids: { 'Кокичи Ома': 'character3_2' },
+  timeline: [{ t: t - 10 * 60e3, char: 'Нагито Комаэда', stage: 'Расследование', round: 1 }, { t: t - 60e3, char: 'Кокичи Ома', stage: 'Классный суд', round: 2 }] }];
+const msgs = [{ id: '1', createdTimestamp: t + 30e3, channelId: '9', attachments: [{ id: 'a', name: "Garry's Mod 2026-12-16 15-20-11.mp4", url: 'u', contentType: 'video/mp4', size: 5 }] },
+  { id: '2', createdTimestamp: t, attachments: [{ id: 'b', name: 'pic.png', url: 'x', contentType: 'image/png' }] }];
+const c = fromMessages(msgs, { matches });
+assert.strictEqual(c.length, 1);
+assert.deepStrictEqual([c[0].game, c[0].char, c[0].charId, c[0].stage, c[0].round], ['Shinri Trial', 'Кокичи Ома', 'character3_2', 'Классный суд', 2]);
+console.log('clips ok');
