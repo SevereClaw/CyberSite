@@ -523,7 +523,13 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   const ogLive = createOg({ cfg, gh: (m, u, b) => gh(m, u, b), log, shinri, store: act.og, save: () => saveAct() });
   // ---------- «Моменты»: клипы MidnightClips из канала Discord ----------
   let clipsTimer = null, clipsNote = '';
-  const clipsChannelId = () => { const v = String(cfg.clipsChannel || '').trim(); const m = v.match(/(\d{17,20})\/?$/); return m ? m[1] : null; };
+  // ID канала: просто число, <#канал> или ссылка discord.com/channels/<сервер>/<канал>[/<сообщение>] — берём именно канал
+  const clipsChannelId = () => {
+    const v = String(cfg.clipsChannel || '').trim();
+    const link = v.match(/channels\/(?:\d{17,20}|@me)\/(\d{17,20})/);
+    const m = link || v.match(/(\d{17,20})/);
+    return m ? m[1] : null;
+  };
   async function fetchClips() {
     const id = clipsChannelId();
     if (!id) { if (act.clips) { act.clips = null; actDirty = true; schedule(); } return; }
