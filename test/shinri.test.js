@@ -165,3 +165,19 @@ console.log('ok: ник игрока не считается персонаже�
   assert.deepStrictEqual(calls.map(u => u.replace(/^.*\/rapi/, '')), ['/tracker/players/6166/matches?limit=200', '/tracker/matches/3/chronicle']);
   console.log('ok: домашние');
 })().catch(e => { console.error(e); process.exit(1); });
+// суды и соигроки
+{
+  const { trialOf, matesOf } = require('../shinri.js');
+  const W = (id) => ({ playerId: id });
+  const c = { trial: { rounds: [
+    { killer: W(6166), verdict: 'right', votes: [{ draw: false, counts: [{ who: W(6166), votes: 8 }, { who: W(1), votes: 1 }] }] },
+    { killer: W(6166), verdict: 'wrong', votes: [{ draw: false, counts: [{ who: W(2), votes: 5 }, { who: W(6166), votes: 2 }] }] },
+    { killer: W(3), verdict: 'wrong', votes: [{ draw: false, counts: [{ who: W(6166), votes: 3 }, { who: W(3), votes: 1 }] }] },
+    { killer: W(4), verdict: 'right', votes: [{ draw: false, counts: [{ who: W(4), votes: 6 }] }] }] } };
+  assert.deepStrictEqual(trialOf(c, '6166'), { rounds: 4, asKiller: 2, caught: 1, escaped: 1, framed: 1, votes: 13, suspected: 3 });
+  const items = [{ startedAt: 1, players: [{ playerId: 6166 }, { playerId: 5, nick: 'a', character: 'X' }, { playerId: 7, nick: 'b' }] },
+                 { startedAt: 2, players: [{ playerId: 6166 }, { playerId: 5, nick: 'a2', character: 'Y' }, { playerId: 8, nick: 'c', declined: true }] },
+                 { startedAt: 3, players: [{ playerId: 5, nick: 'a3' }, { playerId: 8, nick: 'c' }, { playerId: 8, nick: 'c' }] }];
+  assert.deepStrictEqual(matesOf(items, '6166').map(v => [v.id, v.n, v.nick]), [[5, 3, 'a3'], [8, 2, 'c']]);
+  console.log('ok: суды и соигроки');
+}

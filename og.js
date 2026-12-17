@@ -46,8 +46,12 @@ function scene({ user, act, shinri }) {
   // ничего не запущено — последний матч в Shinri, если был за последние сутки
   const m = act && act.shinri && act.shinri.matches && act.shinri.matches[0];
   if (m && Date.now() - m.end < 24 * 3600e3) {
-    return { key: `last|${m.start}`, label: 'Последний матч · ' + agoRu(m.end), title: 'Shinri Trial', line: m.char ? 'за ' + m.char : '',
-      sub: m.round ? 'дошёл до ' + m.round + ' раунда' : '', img: portraitOf(m.charId || (shinri && shinri.idOf && shinri.idOf(m.char))) || SITE + 'art/shinri-icon.png',
+    // кого убил в этом матче (из хроники Shinri Reviews; матч там начинается в пределах ~10 минут от нашего)
+    const rec = ((act.shinriKills && act.shinriKills.summary && act.shinriKills.summary.recent) || []).find(g => Math.abs(g.at - m.start) < 10 * 60_000);
+    const kills = rec ? rec.kills : [];
+    const killTxt = kills.length ? 'убил ' + (kills.length > 3 ? kills.slice(0, 3).join(', ') + ' и ещё ' + (kills.length - 3) : kills.join(', ')) : '';
+    return { key: `last|${m.start}|${kills.length}`, label: 'Последний матч · ' + agoRu(m.end), title: 'Shinri Trial', line: m.char ? 'за ' + m.char : '',
+      sub: [m.round ? 'дошёл до ' + m.round + ' раунда' : '', killTxt].filter(Boolean).join(' · '), img: portraitOf(m.charId || (shinri && shinri.idOf && shinri.idOf(m.char))) || SITE + 'art/shinri-icon.png',
       bg: SITE + 'art/shinri.jpg', acc: accOf('shinri') };
   }
   return { key: 'idle', label: online ? 'В сети' : 'Сейчас не в сети', title: 'Программы и темы', line: 'для Windows и Android', sub: 'статус, игры и музыка — на сайте',

@@ -15,3 +15,12 @@ assert.strictEqual(scene({ shinri, user: { discord_status: 'online', activities:
 assert.ok(html(sc).includes('Кокичи Ома'));
 assert.ok(!html({ key: 'x', label: '<b>', title: '"><script>', line: '', sub: '', img: null, bg: null, acc: '#fff' }).includes('<script>'));
 console.log('og ok');
+// превью последнего матча: кого убил (по хронике)
+{
+  const t0 = Date.now() - 3e6;
+  const sc2 = scene({ shinri, user: { discord_status: 'offline', activities: [] }, act: { shinri: { matches: [{ start: t0, end: t0 + 1e6, char: 'Бьякуя Тогами', round: 4 }] },
+    shinriKills: { summary: { recent: [{ at: t0 + 60e3, char: 'Бьякуя Тогами', kills: ['AxeSay', 'kanatan'] }] } } } });
+  assert.strictEqual(sc2.sub, 'дошёл до 4 раунда · убил AxeSay, kanatan');
+  assert.strictEqual(sc2.img, 'https://severeclaw.github.io/art/chars/character1_2.jpg');
+  console.log('og: убийства в превью ok');
+}

@@ -229,6 +229,50 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     if (act.shinri.uid && act.shinri.uid !== uidWas && !cfg.shinriUid) setTimeout(fetchShinriProfile, 5_000);
     // сижу в лобби — освежить список лобби (адрес для «Зайти» и сколько там людей)
     if (act.shinri.hubCur && (!act.shinriServers || Date.now() - act.shinriServers.checked > 3 * 60_000)) fetchShinriServers();
+    // «Я в лобби — заходите»: пока сижу в лобби (и пока ищу игру из него) — сообщение в канале; ушёл в матч или вышел — оно гаснет
+    const sh = a ? shinri.parse(a) : null, was = act.lobbyMsg && act.lobbyMsg.key;
+    const want = act.shinri.hubCur ? act.shinri.hubCur.key : (sh && sh.phase === 'queue' && was) ? was : null;
+    if (want !== (was || null)) lobbyAnnounce(want, sh && sh.phase === 'match' ? 'ушёл в матч' : 'вышел из лобби');
+  }
+  // ---------- «Я в лобби — заходите» (канал из настроек) ----------
+  const lobbyChannelId = () => {
+    const v = String(cfg.lobbyChannel || '').trim();
+    const m = v.match(/channels\/(?:\d{17,20}|@me)\/(\d{17,20})/) || v.match(/(\d{17,20})/);
+    return m ? m[1] : null;
+  };
+  let lobbyQueue = Promise.resolve(), lobbyNote = '';
+  function lobbyAnnounce(key, why) { lobbyQueue = lobbyQueue.then(() => lobbyPost(key, why)).catch(() => {}); }
+  async function lobbyPost(key, why) {
+    const chId = lobbyChannelId();
+    if (!chId || !client.isReady()) { if (!key) act.lobbyMsg = null; return; }
+    try {
+      const ch = await client.channels.fetch(chId);
+      const prev = act.lobbyMsg;
+      if (prev && prev.key !== key) {                        // старое сообщение гасим: без кнопки, с пометкой
+        const m = await ch.messages.fetch(prev.id).catch(() => null);
+        if (m) await m.edit({ embeds: [new EmbedBuilder().setColor(0x3a4150).setDescription(`~~Сидел в **${prev.key}**~~ · ${key ? 'перешёл в ' + key : why}`)], components: [] }).catch(() => {});
+        act.lobbyMsg = null; saveAct();
+      }
+      if (!key || (act.lobbyMsg && act.lobbyMsg.key === key)) return;
+      const srv = ((act.shinriServers && act.shinriServers.list) || []).find(x => x.name === key);
+      const owner = client.users.cache.get(cfg.ownerId);
+      const name = (owner && (owner.globalName || owner.username)) || 'SevereClaw';
+      const site = (cfg.siteUrl || 'https://severeclaw.github.io/').replace(/\/?$/, '/');
+      const emb = new EmbedBuilder().setColor(0xf0c040).setTitle(`${name} в ${key} — заходите!`)
+        .setDescription(['Shinri Trial', srv && srv.max ? `${srv.players}/${srv.max} в лобби` : ''].filter(Boolean).join(' · '))
+        .setTimestamp(new Date());
+      if (owner) emb.setThumbnail(owner.displayAvatarURL({ size: 128 }));
+      const row = new ActionRowBuilder();
+      // Discord пускает в кнопки только http(s) — поэтому через сайт: он сам откроет steam://connect/…
+      if (srv) row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('▶ Зайти (Steam)').setURL(site + '?join=' + encodeURIComponent(srv.addr)));
+      row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Сайт').setURL(site));
+      const msg = await ch.send({ embeds: [emb], components: [row] });
+      act.lobbyMsg = { id: msg.id, key, at: Date.now() }; saveAct(); lobbyNote = '';
+      log('Лобби: написал в канал —', key);
+    } catch (e) {
+      const note = /Missing Access|Missing Permissions|Unknown Channel/i.test(e.message) ? 'бот не может писать в канал для «Я в лобби» — дай ему право отправлять сообщения' : e.message;
+      if (note !== lobbyNote) { lobbyNote = note; log('Лобби:', note); }
+    }
   }
   function coverOf(a) {
     const img = a.assets && a.assets.large_image;

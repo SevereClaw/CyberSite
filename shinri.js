@@ -313,9 +313,12 @@ async function fetchKills(uid, cache, { fetch: f = fetch, base = REVIEWS_BASE, m
     if (!r.ok) { const e = new Error('Shinri Reviews ' + r.status); e.status = r.status; throw e; }
     return r.json();
   };
+  // ver 2: в каждом матче ещё и суды — старый кэш без них собираем заново
+  if (cache.ver !== 2) { cache.done = {}; cache.ver = 2; }
   cache.done = cache.done && typeof cache.done === 'object' ? cache.done : {};
-  const list = ((await get('/tracker/players/' + encodeURIComponent(me) + '/matches?limit=200')).items || [])
-    .filter(m => m && m.id && m.hasChronicle && m.state === 'ended');
+  const all = ((await get('/tracker/players/' + encodeURIComponent(me) + '/matches?limit=200')).items || []).filter(m => m && m.id);
+  cache.mates = matesOf(all, me);
+  const list = all.filter(m => m.hasChronicle && m.state === 'ended');
   let fresh = 0;
   for (const m of list) {
     if (cache.done[m.id] || fresh >= maxNew) continue;
@@ -323,7 +326,7 @@ async function fetchKills(uid, cache, { fetch: f = fetch, base = REVIEWS_BASE, m
     if (!c || c.status !== 'ready') continue;                        // хроника ещё собирается — в следующий раз
     fresh++;
     const self = (m.players || []).find(p => String(p.playerId) === me) || {};
-    cache.done[m.id] = { at: m.startedAt || m.foundAt || 0, char: self.character || null,
+    cache.done[m.id] = { at: m.startedAt || m.foundAt || 0, char: self.character || null, trial: trialOf(c, me),
       kills: (c.deaths || []).filter(d => d && d.killer && String(d.killer.playerId) === me && d.victim)
         .map(d => ({ id: d.victim.playerId || null, nick: d.victim.nick || d.victim.playerName || '?', char: d.victim.name || null,
                      charId: d.victim.character || null, weapon: d.weapon || d.damage || null, round: d.round || null })) };
@@ -333,6 +336,34 @@ async function fetchKills(uid, cache, { fetch: f = fetch, base = REVIEWS_BASE, m
   const ids = Object.keys(cache.done).sort((a, b) => cache.done[b].at - cache.done[a].at);
   for (const id of ids.slice(400)) delete cache.done[id];
   return { fresh, summary: killsSummary(cache) };
+}
+// Суды одного матча: был ли я убийцей и вычислили ли меня, сколько голосов было против меня, казнили ли меня зря
+function trialOf(c, me) {
+  const t = { rounds: 0, asKiller: 0, caught: 0, escaped: 0, framed: 0, votes: 0, suspected: 0 };
+  for (const r of ((c && c.trial && c.trial.rounds) || [])) {
+    t.rounds++;
+    const killerMe = !!(r.killer && String(r.killer.playerId) === me);
+    const v = (r.votes || [])[(r.votes || []).length - 1] || {};
+    const counts = (v.counts || []).slice().sort((a, b) => (b.votes || 0) - (a.votes || 0));
+    const mine = (counts.find(x => x.who && String(x.who.playerId) === me) || {}).votes || 0;
+    const executedMe = !v.draw && counts[0] && counts[0].who && String(counts[0].who.playerId) === me;
+    if (killerMe) { t.asKiller++; if (r.verdict === 'right') t.caught++; else if (r.verdict === 'wrong') t.escaped++; }
+    else if (executedMe && r.killer) t.framed++;
+    t.votes += mine; if (mine) t.suspected++;
+  }
+  return t;
+}
+// С кем чаще всего попадаю в один матч (по списку матчей с Shinri Reviews)
+function matesOf(items, me) {
+  const by = {};
+  for (const m of items) for (const p of (m.players || [])) {
+    if (!p || !p.playerId || String(p.playerId) === me || p.declined) continue;
+    const at = m.startedAt || m.foundAt || 0;
+    const v = by[p.playerId] = by[p.playerId] || { id: p.playerId, nick: p.nick || '?', n: 0, last: 0, char: null, charId: null };
+    v.n++;
+    if (at >= v.last) Object.assign(v, { last: at, nick: p.nick || v.nick, char: p.character || null, charId: p.characterId || null });
+  }
+  return Object.values(by).filter(v => v.n >= 2).sort((a, b) => b.n - a.n || b.last - a.last).slice(0, 12);
 }
 function killsSummary(cache) {
   const by = {}; let total = 0;
@@ -345,7 +376,12 @@ function killsSummary(cache) {
     if (g.at >= v.last) Object.assign(v, { last: g.at, nick: k.nick, charId: k.charId, char: k.char, weapon: k.weapon, as: g.char });
   }
   const list = Object.values(by).sort((a, b) => b.n - a.n || b.last - a.last).slice(0, 30);
-  return { list, total, victims: Object.keys(by).length, matches: games.length, withKills: games.filter(g => g.kills.length).length };
+  const trials = { matches: 0, rounds: 0, asKiller: 0, caught: 0, escaped: 0, framed: 0, votes: 0, suspected: 0 };
+  for (const g of games) if (g.trial) { trials.matches++; for (const k of Object.keys(g.trial)) trials[k] += g.trial[k]; }
+  // убийства по матчам (для превью ссылки: кого убил в последнем матче)
+  const recent = games.filter(g => g.kills.length).sort((a, b) => b.at - a.at).slice(0, 5)
+    .map(g => ({ at: g.at, char: g.char, kills: g.kills.map(k => k.nick) }));
+  return { list, trials, mates: cache.mates || [], recent, total, victims: Object.keys(by).length, matches: games.length, withKills: games.filter(g => g.kills.length).length };
 }
 
 // Профиль на Shinri Reviews: рейтинг, отзывы, персонажи по версии сайта.
@@ -377,4 +413,4 @@ async function fetchProfile(uid, { fetch: f = fetch, base = REVIEWS_BASE } = {})
   };
 }
 
-module.exports = { SHINRI_APP, CHAR_IDS, idOf, isChar, hubKey, isShinri, parse, createTracker, fetchProfile, fetchServers, fetchKills, killsSummary };
+module.exports = { SHINRI_APP, CHAR_IDS, idOf, isChar, hubKey, isShinri, parse, createTracker, fetchProfile, fetchServers, fetchKills, killsSummary, trialOf, matesOf };
