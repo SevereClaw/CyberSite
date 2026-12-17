@@ -260,7 +260,7 @@ function setupUpdater() {
   });
   autoUpdater.on('error', e => emit('update', { state: 'error', text: 'Ошибка обновления: ' + (e?.message || e) }));
   setTimeout(() => checkUpdates(false), 5_000);
-  setInterval(() => checkUpdates(false), 60 * 60 * 1000);      // раз в час
+  setInterval(() => checkUpdates(false), 15 * 60 * 1000);      // раз в 15 минут
 }
 
 // ---------- IPC ----------
