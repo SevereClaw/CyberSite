@@ -535,10 +535,24 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     if (!id) { if (act.clips) { act.clips = null; actDirty = true; schedule(); } return; }
     try {
       const ch = await client.channels.fetch(id);
-      const msgs = [...(await ch.messages.fetch({ limit: 60 })).values()];
-      const withFiles = msgs.filter(m => m.attachments && m.attachments.size);
-      if (msgs.length && !withFiles.length && msgs.some(m => m.webhookId))
-        { if (clipsNote !== 'intent') { clipsNote = 'intent'; log('Моменты: Discord прячет файлы сообщений от бота — включи «Message Content Intent» на вкладке Bot в Discord Developer Portal'); } return; }
+      let msgs = [...(await ch.messages.fetch({ limit: 60 })).values()];
+      const hasFiles = list => list.some(m => m.attachments && (m.attachments.size || m.attachments.length));
+      if (msgs.length && !hasFiles(msgs) && msgs.some(m => m.webhookId)) {
+        // Без «Message Content Intent» Discord отдаёт боту сообщения без файлов. Обход: читать их через сам вебхук
+        // MidnightClips — так файлы видны всегда (нужно право боту «Управлять вебхуками» в этом канале).
+        let viaHook = [];
+        try {
+          const hooks = new Map([...(await ch.fetchWebhooks()).values()].filter(h => h.token).map(h => [h.id, h]));
+          for (const m of msgs.filter(m => m.webhookId && hooks.has(m.webhookId)).slice(0, 30)) {
+            try { viaHook.push(await hooks.get(m.webhookId).fetchMessage(m.id)); } catch (e) {}
+          }
+        } catch (e) {}
+        if (hasFiles(viaHook)) msgs = viaHook;
+        else {
+          if (clipsNote !== 'intent') { clipsNote = 'intent'; log('Моменты: Discord прячет файлы сообщений от бота. Включи «Message Content Intent» на вкладке Bot в Discord Developer Portal или дай боту право «Управлять вебхуками» в канале с клипами'); }
+          return;
+        }
+      }
       const list = clipsLib.fromMessages(msgs, { matches: (act.shinri && act.shinri.matches) || [], cur: act.shinri && act.shinri.cur, limit: 12 });
       const was = JSON.stringify((act.clips || []).map(c => [c.id, c.char]));
       act.clips = list; actDirty = true;
