@@ -226,6 +226,8 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const uidWas = act.shinri.uid;
     if (shTracker.tick(a || null)) { actDirty = true; saveAct(); schedule(); }
     if (act.shinri.uid && act.shinri.uid !== uidWas && !cfg.shinriUid) setTimeout(fetchShinriProfile, 5_000);
+    // сижу в лобби — освежить список лобби (адрес для «Зайти» и сколько там людей)
+    if (act.shinri.hubCur && (!act.shinriServers || Date.now() - act.shinriServers.checked > 3 * 60_000)) fetchShinriServers();
   }
   function coverOf(a) {
     const img = a.assets && a.assets.large_image;
@@ -288,7 +290,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const used = new Set(days.flatMap(x => Object.keys(x.games)));
     const art = Object.fromEntries(Object.entries(act.games.art).filter(([k]) => used.has(k)));
     const rbxNames = (act.games.roblox || []).filter(n => used.has(n));
-    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art, roblox: rbxNames }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null }), clips: act.clips || null, youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null });
+    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art, roblox: rbxNames }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null, servers: act.shinriServers || null }), clips: act.clips || null, youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null });
   }
   let gameTimer = null;
 
@@ -486,6 +488,16 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       const note = e.status === 401 || e.status === 403 ? 'сайт не отдаёт профиль без входа' : e.message;
       if (note !== shinriFailNote) { shinriFailNote = note; log('Shinri Reviews: не получил профиль —', note); }
     }
+  }
+  // Лобби Shinri: адреса и онлайн (для кнопки «Зайти» на сайте)
+  let serversBusy = false, serversNote = '';
+  async function fetchShinriServers() {
+    if (serversBusy) return; serversBusy = true;
+    try {
+      const r = await shinri.fetchServers();
+      if (r.list.length) { act.shinriServers = r; serversNote = ''; actDirty = true; saveAct(); schedule(); }
+    } catch (e) { if (e.message !== serversNote) { serversNote = e.message; log('Shinri: список лобби не получен —', e.message); } }
+    finally { serversBusy = false; }
   }
   // «живое» превью ссылки на сайт (og.jpg в репозитории сайта)
   act.og = act.og || {};
@@ -1110,7 +1122,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     steamTimer = setInterval(fetchSteam, 30 * 60_000); setTimeout(fetchSteam, 16_000);
     steamNowTimer = setInterval(fetchSteamNow, 180_000); setTimeout(fetchSteamNow, 6_000);
     commitsTimer = setInterval(fetchCommits, 20 * 60_000); setTimeout(fetchCommits, 20_000);
-    shinriTimer = setInterval(fetchShinriProfile, 20 * 60_000); setTimeout(fetchShinriProfile, 24_000);
+    shinriTimer = setInterval(() => { fetchShinriProfile(); fetchShinriServers(); }, 20 * 60_000); setTimeout(fetchShinriProfile, 24_000); setTimeout(fetchShinriServers, 30_000);
     clipsTimer = setInterval(fetchClips, 10 * 60_000); setTimeout(fetchClips, 10_000);
     listen();
   });

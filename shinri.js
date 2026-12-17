@@ -105,6 +105,12 @@ function parse(a) {
 // и при каждом изменении статуса. Матч начинается, когда трекер пишет стадию/раунд/главу,
 // и заканчивается на «Итогах матча», выходе в хаб/поиск/меню или когда статус Shinri пропал больше чем на 3 минуты.
 const END_GRACE = 3 * 60_000;
+// Лобби (хаб) из статуса → «Лобби #N», как его называет сам сервер; по номеру находится адрес для «Зайти»
+function hubKey(name) {
+  const t = String(name || '').replace(/[«»"]/g, '').trim();
+  const m = t.match(/(?:#|№)\s*(\d+)/) || t.match(/(?:лобби|lobby|хаб|hub)\s*(\d+)/i) || t.match(/^(\d+)$/);
+  return m ? 'Лобби #' + +m[1] : (t || null);
+}
 const KEEP_MATCHES = 15, KEEP_DAYS = 30, MIN_MATCH = 2 * 60_000;
 
 function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
@@ -112,6 +118,7 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
   store.days = store.days && typeof store.days === 'object' ? store.days : {};
   store.cur = store.cur || null;
   store.ach = store.ach && typeof store.ach === 'object' ? store.ach : {};
+  store.hubs = store.hubs && typeof store.hubs === 'object' ? store.hubs : {};   // лобби: { 'Лобби #4': { min, visits, last } }
   // старые записи: убрать ник игрока, который раньше считался персонажем (в лобби трекер пишет ник)
   {
     const clean = o => { if (o && typeof o === 'object') for (const n of Object.keys(o)) if (!isChar(n)) delete o[n]; };
@@ -188,6 +195,16 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
     const s = activity ? parse(activity) : null;
     const c = store.cur;
     if (s && s.uid && store.uid !== s.uid) { store.uid = s.uid; changed = true; }
+    // лобби: где сижу сейчас и сколько всего времени в каждом
+    const hk = s && s.phase === 'hub' && s.hub ? hubKey(s.hub) : null, hc = store.hubCur;
+    if (hk) {
+      const h = store.hubs[hk] = store.hubs[hk] || { min: 0, visits: 0, last: 0 };
+      const same = hc && hc.key === hk && t - hc.last <= END_GRACE;
+      if (same) h.min = Math.round((h.min + Math.min(t - hc.last, 120_000) / 60_000) * 10) / 10;
+      else { h.visits++; changed = true; log('Shinri: в лобби ' + hk); }
+      h.last = t;
+      store.hubCur = { key: hk, since: same ? hc.since : t, last: t };
+    } else if (hc && (s || t - hc.last > END_GRACE)) { store.hubCur = null; changed = true; }
     if (!s) { if (c && t - c.last > END_GRACE) finish(c.last, 'статус Shinri пропал'); return flush(); }
     if (s.phase === 'match' || (s.phase === 'results' && c)) {
       if (!c) { store.cur = { start: t, last: t, chars: {}, ids: {}, round: null, stage: null, chapter: null, chapterName: null, results: false, uid: null }; changed = true; log('Shinri: матч начался'); }
@@ -232,7 +249,10 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
   }
   function siteData(t = now()) {
     const m = topChars(t, KEEP_DAYS), w = topChars(t, 7);
-    return { days: KEEP_DAYS, matches: store.matches.slice(0, 5), chars: m.chars, total: m.total, week: w, uid: store.uid || null,
+    const hubs = Object.entries(store.hubs).map(([name, h]) => ({ name, min: Math.round(h.min), visits: h.visits, last: h.last }))
+      .filter(h => h.min >= 1 || h.visits >= 2).sort((a, b) => b.min - a.min || b.visits - a.visits).slice(0, 6);
+    const hc = store.hubCur && t - store.hubCur.last <= END_GRACE ? { name: store.hubCur.key, since: store.hubCur.since } : null;
+    return { days: KEEP_DAYS, matches: store.matches.slice(0, 5), chars: m.chars, total: m.total, week: w, uid: store.uid || null, hubs, hubNow: hc,
              achievements: achievements(store, t), life: { matches: store.life.matches, min: Math.round(store.life.min) } };
   }
   // текущий матч для статуса на сайте: начало матча и текущей стадии
@@ -271,6 +291,18 @@ function achievements(store, t = Date.now()) {
   });
 }
 
+// Список лобби Shinri (адреса для «Зайти через Steam» и сколько там людей) — тот же, что у «Кто на хабах» на Shinri Reviews
+async function fetchServers({ fetch: f = fetch, base = REVIEWS_BASE } = {}) {
+  const r = await f(base + '/rapi/tracker/servers', { headers: { Accept: 'application/json', 'User-Agent': 'severeclaw-presence-bot' }, signal: AbortSignal.timeout(15_000) });
+  if (!r.ok) throw new Error('Shinri Reviews ' + r.status);
+  const j = await r.json();
+  const list = (Array.isArray(j && j.servers) ? j.servers : [])
+    .filter(x => x && x.hub && /^[\d.]+:\d+$/.test(String(x.addr || '')))
+    .map(x => ({ name: hubKey(x.name) || String(x.name), addr: String(x.addr), players: Number(x.players) || 0, max: Number(x.maxPlayers) || 0 }))
+    .sort((a, b) => (+a.name.replace(/\D/g, '') || 0) - (+b.name.replace(/\D/g, '') || 0));
+  return { list, checked: Date.now() };
+}
+
 // Профиль на Shinri Reviews: рейтинг, отзывы, персонажи по версии сайта.
 // Те же запросы, что делает сам трекер на странице игрока: <сайт>/rapi + путь; id игрока — его UID в игре.
 const REVIEWS_BASE = 'https://shinrireviews.com';
@@ -300,4 +332,4 @@ async function fetchProfile(uid, { fetch: f = fetch, base = REVIEWS_BASE } = {})
   };
 }
 
-module.exports = { SHINRI_APP, CHAR_IDS, idOf, isChar, isShinri, parse, createTracker, fetchProfile };
+module.exports = { SHINRI_APP, CHAR_IDS, idOf, isChar, hubKey, isShinri, parse, createTracker, fetchProfile, fetchServers };

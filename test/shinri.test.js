@@ -106,3 +106,33 @@ assert.deepStrictEqual([s.char, s.charId], ['Нагито Комаэда', 'char
   assert.deepStrictEqual(tr2.siteData().chars.map(c => c.name), ['Бьякуя Тогами']);
 }
 console.log('ok: ник игрока не считается персонажем');
+// лобби: название → «Лобби #N», время и заходы, где сижу сейчас
+{
+  const { hubKey } = require('../shinri.js');
+  assert.strictEqual(hubKey('Лобби #4'), 'Лобби #4');
+  assert.strictEqual(hubKey('Хаб 12'), 'Лобби #12');
+  assert.strictEqual(hubKey('Lobby #3'), 'Лобби #3');
+  assert.strictEqual(hubKey('Хаб «Академия»'), 'Хаб Академия');
+  let t = 1e12; const st = {}; const tr3 = createTracker(st, { now: () => t });
+  const H = n => A('Лобби #' + n, 'UID 6166 · ур. 73 · пати из 1');
+  tr3.tick(H(4)); for (let i = 0; i < 10; i++) { t += 60e3; tr3.tick(H(4)); }
+  let d = tr3.siteData(t);
+  assert.deepStrictEqual(d.hubNow, { name: 'Лобби #4', since: 1e12 });
+  assert.deepStrictEqual(d.hubs.map(h => [h.name, h.min, h.visits]), [['Лобби #4', 10, 1]]);
+  t += 60e3; tr3.tick(A('В очереди 0:10 · пати из 1', null));          // ушёл в поиск
+  assert.strictEqual(tr3.siteData(t).hubNow, null);
+  t += 600e3; tr3.tick(H(2)); t += 60e3; tr3.tick(H(2)); t += 600e3; tr3.tick(H(4)); t += 60e3; tr3.tick(H(4));
+  d = tr3.siteData(t);
+  assert.deepStrictEqual(d.hubs.map(h => [h.name, h.min, h.visits]), [['Лобби #4', 11, 2], ['Лобби #2', 1, 1]]);
+  assert.strictEqual(d.hubNow.name, 'Лобби #4');
+}
+// список лобби с Shinri Reviews
+(async () => {
+  const { fetchServers } = require('../shinri.js');
+  const r = await fetchServers({ fetch: async () => ({ ok: true, json: async () => ({ servers: [
+    { addr: '1.2.3.4:28016', name: 'Лобби #4', hub: true, players: 59, maxPlayers: 100 },
+    { addr: '1.2.3.4:28036', name: 'ST - Быстрая игра 2А6', hub: false, players: 10, maxPlayers: 100 },
+    { addr: '1.2.3.5:28015', name: 'Лобби #1', hub: true, players: 38, maxPlayers: 100 }] }) }) });
+  assert.deepStrictEqual(r.list, [{ name: 'Лобби #1', addr: '1.2.3.5:28015', players: 38, max: 100 }, { name: 'Лобби #4', addr: '1.2.3.4:28016', players: 59, max: 100 }]);
+  console.log('ok: лобби');
+})().catch(e => { console.error(e); process.exit(1); });
