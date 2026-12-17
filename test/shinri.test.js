@@ -83,3 +83,6 @@ console.log('shinri ok', JSON.stringify(d).slice(0, 300));
   assert.ok(a.first.at > 0);
   console.log('achievements ok');
 }
+// трекер прислал только имя — id находится по имени
+assert.strictEqual(parse(A('Расследование · раунд 1', 'Хаджимэ Хината · UID 5')).charId, 'character2_1');
+console.log('ok: id по имени');

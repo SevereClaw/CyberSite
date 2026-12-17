@@ -27,6 +27,10 @@ const CHAR_IDS = {
   skin_1_2_2: 'Кагуя Тогами', skin2_4_1: 'Фуюко Кузурю', skin2_9_1: 'Рэй Пекояма',
 };
 
+// id по имени (у Бьякуи и Джунко по два id — берётся первый, портрет у них похожий)
+const NAME_IDS = {};
+for (const [id, n] of Object.entries(CHAR_IDS)) if (!NAME_IDS[n]) NAME_IDS[n] = id;
+const idOf = name => NAME_IDS[String(name || '').trim()] || null;
 const STAGES = ['Подготовка к суду', 'Подготовка', 'Расследование', 'Классный суд', 'Голосование', 'Казнь', 'Конец раунда', 'Конец игры', 'День', 'Ночь', 'Игра',
   'Preparation', 'Investigation', 'Class trial', 'Voting', 'Execution', 'End of round', 'End of game', 'Day', 'Night', 'Game'];
 const STATUS = /^(В матче|In a match|Итоги матча|Match results|Ищет игру|Looking for a game|В хабе|In the hub|Игра найдена|Match found|Принимает матч|Accepting the match|Матч начинается|Match starting|Все приняли, загрузка|Everyone accepted, loading|В Shinri Trial|In Shinri Trial|В главном меню|In the main menu)$/i;
@@ -62,6 +66,7 @@ function parse(a) {
   const id = fm ? decodeURIComponent(fm[1]) : null;
   if (id && CHAR_IDS[id]) { o.charId = id; if (!o.char || CHAR_IDS[o.char]) o.char = CHAR_IDS[id]; }
   else if (o.char && CHAR_IDS[o.char]) { o.charId = o.char; o.char = CHAR_IDS[o.char]; }
+  else if (o.char && idOf(o.char)) o.charId = idOf(o.char);          // трекер прислал только имя — id по имени
   if (/итоги матча|match results/i.test(o.status || '')) o.phase = 'results';
   else if (o.stage || o.round || o.chapter || (o.char && o.server)) o.phase = 'match';
   else if (/^(в матче|in a match|матч начинается|match starting|все приняли|everyone accepted)/i.test(o.status || '')) o.phase = 'match';
@@ -119,7 +124,7 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
     const chars = Object.entries(c.chars).sort((x, y) => y[1] - x[1]);
     if (dur < MIN_MATCH || !chars.length && !c.round) { log(`Shinri: короткая запись (${Math.round(dur / 1000)} с) не считается матчем`); return; }
     const main = chars.length ? chars[0][0] : null;
-    const m = { start: c.start, end: c.last || t, char: main, charId: c.ids[main] || null, chars: chars.map(([n]) => n),
+    const m = { start: c.start, end: c.last || t, char: main, charId: c.ids[main] || idOf(main), chars: chars.map(([n]) => n),
       round: c.round || null, chapter: c.chapter || null, chapterName: c.chapterName || null, stage: c.stage || null,
       results: !!c.results, uid: c.uid || null, ids: c.ids, timeline: (c.timeline || []).slice(-40) };
     lifeAdd(m, chars);
@@ -256,4 +261,4 @@ async function fetchProfile(uid, { fetch: f = fetch, base = REVIEWS_BASE } = {})
   };
 }
 
-module.exports = { SHINRI_APP, CHAR_IDS, isShinri, parse, createTracker, fetchProfile };
+module.exports = { SHINRI_APP, CHAR_IDS, idOf, isShinri, parse, createTracker, fetchProfile };

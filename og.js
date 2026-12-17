@@ -13,6 +13,8 @@ const accOf = name => (THEME.find(([re]) => re.test(String(name || ''))) || [nul
 const mediaUrl = (a, img) => !img ? null : img.startsWith('mp:') ? 'https://media.discordapp.net/' + img.slice(3)
   : img.startsWith('spotify:') ? 'https://i.scdn.co/image/' + img.slice(8)
   : a.application_id ? `https://cdn.discordapp.com/app-assets/${a.application_id}/${img}.png` : null;
+// портреты персонажей лежат на сайте: art/chars/<id>.jpg (нет файла — картинка просто не показывается)
+const portraitOf = id => id ? SITE + 'art/chars/' + encodeURIComponent(id) + '.jpg' : null;
 const agoRu = t => { const m = Math.round((Date.now() - t) / 60000); if (m < 2) return 'только что'; if (m < 60) return m + ' мин назад';
   const h = Math.round(m / 60); if (h < 24) return h + ' ч назад'; const d = Math.round(h / 24); return d === 1 ? 'вчера' : d + ' дн. назад'; };
 
@@ -24,7 +26,7 @@ function scene({ user, act, shinri }) {
   if (online && sh && shinri) {
     const s = shinri.parse(sh);
     if (s.phase === 'match' || s.phase === 'results') {
-      const portrait = s.charId ? `https://shinrireviews.com/rpc/avatar/${encodeURIComponent(s.charId)}.png` : mediaUrl(sh, sh.assets && sh.assets.large_image);
+      const portrait = portraitOf(s.charId) || mediaUrl(sh, sh.assets && sh.assets.large_image);
       return { key: `shinri|${s.char || ''}`, label: 'Сейчас играет', title: 'Shinri Trial', line: s.char ? 'за ' + s.char : 'в матче',
         sub: [s.stage, s.round ? 'раунд ' + s.round : ''].filter(Boolean).join(' · '), img: portrait, bg: SITE + 'art/shinri.jpg', acc: accOf('shinri') };
     }
@@ -45,7 +47,7 @@ function scene({ user, act, shinri }) {
   const m = act && act.shinri && act.shinri.matches && act.shinri.matches[0];
   if (m && Date.now() - m.end < 24 * 3600e3) {
     return { key: `last|${m.start}`, label: 'Последний матч · ' + agoRu(m.end), title: 'Shinri Trial', line: m.char ? 'за ' + m.char : '',
-      sub: m.round ? 'дошёл до ' + m.round + ' раунда' : '', img: m.charId ? `https://shinrireviews.com/rpc/avatar/${encodeURIComponent(m.charId)}.png` : SITE + 'art/shinri-icon.png',
+      sub: m.round ? 'дошёл до ' + m.round + ' раунда' : '', img: portraitOf(m.charId || (shinri && shinri.idOf && shinri.idOf(m.char))) || SITE + 'art/shinri-icon.png',
       bg: SITE + 'art/shinri.jpg', acc: accOf('shinri') };
   }
   return { key: 'idle', label: online ? 'В сети' : 'Сейчас не в сети', title: 'Программы и темы', line: 'для Windows и Android', sub: 'статус, игры и музыка — на сайте',
