@@ -303,6 +303,51 @@ async function fetchServers({ fetch: f = fetch, base = REVIEWS_BASE } = {}) {
   return { list, checked: Date.now() };
 }
 
+// «Домашние»: кого я убивал в матчах. Берётся из хроник матчей на Shinri Reviews (там по каждой смерти — кто убил и чем).
+// cache — объект, который бот хранит у себя: { done: { <id матча>: { at, char, kills: [...] } } }; хроника готового матча
+// не меняется, поэтому каждый матч запрашивается один раз (за запуск — не больше maxNew новых, с паузой между запросами).
+async function fetchKills(uid, cache, { fetch: f = fetch, base = REVIEWS_BASE, maxNew = 25, pause = 400 } = {}) {
+  const me = String(uid);
+  const get = async p => {
+    const r = await f(base + '/rapi' + p, { headers: { Accept: 'application/json', 'User-Agent': 'severeclaw-presence-bot' }, signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) { const e = new Error('Shinri Reviews ' + r.status); e.status = r.status; throw e; }
+    return r.json();
+  };
+  cache.done = cache.done && typeof cache.done === 'object' ? cache.done : {};
+  const list = ((await get('/tracker/players/' + encodeURIComponent(me) + '/matches?limit=200')).items || [])
+    .filter(m => m && m.id && m.hasChronicle && m.state === 'ended');
+  let fresh = 0;
+  for (const m of list) {
+    if (cache.done[m.id] || fresh >= maxNew) continue;
+    let c; try { c = await get('/tracker/matches/' + m.id + '/chronicle'); } catch (e) { if (e.status === 404) continue; throw e; }
+    if (!c || c.status !== 'ready') continue;                        // хроника ещё собирается — в следующий раз
+    fresh++;
+    const self = (m.players || []).find(p => String(p.playerId) === me) || {};
+    cache.done[m.id] = { at: m.startedAt || m.foundAt || 0, char: self.character || null,
+      kills: (c.deaths || []).filter(d => d && d.killer && String(d.killer.playerId) === me && d.victim)
+        .map(d => ({ id: d.victim.playerId || null, nick: d.victim.nick || d.victim.playerName || '?', char: d.victim.name || null,
+                     charId: d.victim.character || null, weapon: d.weapon || d.damage || null, round: d.round || null })) };
+    if (pause) await new Promise(r => setTimeout(r, pause));
+  }
+  // старые матчи не копим бесконечно
+  const ids = Object.keys(cache.done).sort((a, b) => cache.done[b].at - cache.done[a].at);
+  for (const id of ids.slice(400)) delete cache.done[id];
+  return { fresh, summary: killsSummary(cache) };
+}
+function killsSummary(cache) {
+  const by = {}; let total = 0;
+  const games = Object.values(cache.done || {});
+  for (const g of games) for (const k of g.kills) {
+    total++;
+    const key = k.id ? 'id' + k.id : 'n' + k.nick;
+    const v = by[key] = by[key] || { id: k.id, nick: k.nick, n: 0, last: 0, charId: null, char: null, weapon: null, as: null };
+    v.n++;
+    if (g.at >= v.last) Object.assign(v, { last: g.at, nick: k.nick, charId: k.charId, char: k.char, weapon: k.weapon, as: g.char });
+  }
+  const list = Object.values(by).sort((a, b) => b.n - a.n || b.last - a.last).slice(0, 30);
+  return { list, total, victims: Object.keys(by).length, matches: games.length, withKills: games.filter(g => g.kills.length).length };
+}
+
 // Профиль на Shinri Reviews: рейтинг, отзывы, персонажи по версии сайта.
 // Те же запросы, что делает сам трекер на странице игрока: <сайт>/rapi + путь; id игрока — его UID в игре.
 const REVIEWS_BASE = 'https://shinrireviews.com';
@@ -332,4 +377,4 @@ async function fetchProfile(uid, { fetch: f = fetch, base = REVIEWS_BASE } = {})
   };
 }
 
-module.exports = { SHINRI_APP, CHAR_IDS, idOf, isChar, hubKey, isShinri, parse, createTracker, fetchProfile, fetchServers };
+module.exports = { SHINRI_APP, CHAR_IDS, idOf, isChar, hubKey, isShinri, parse, createTracker, fetchProfile, fetchServers, fetchKills, killsSummary };

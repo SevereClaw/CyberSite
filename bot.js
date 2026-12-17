@@ -223,8 +223,9 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   const shTracker = shinri.createTracker(act.shinri, { log });
   function trackShinri(u) {
     const a = u && !hide().all && !hide().games ? u.activities.find(shinri.isShinri) : null;
-    const uidWas = act.shinri.uid;
+    const uidWas = act.shinri.uid, nWas = (act.shinri.matches || []).length && act.shinri.matches[0].start;
     if (shTracker.tick(a || null)) { actDirty = true; saveAct(); schedule(); }
+    if ((act.shinri.matches || []).length && act.shinri.matches[0].start !== nWas) { setTimeout(fetchShinriKills, 5 * 60_000); setTimeout(fetchShinriKills, 20 * 60_000); }
     if (act.shinri.uid && act.shinri.uid !== uidWas && !cfg.shinriUid) setTimeout(fetchShinriProfile, 5_000);
     // сижу в лобби — освежить список лобби (адрес для «Зайти» и сколько там людей)
     if (act.shinri.hubCur && (!act.shinriServers || Date.now() - act.shinriServers.checked > 3 * 60_000)) fetchShinriServers();
@@ -290,7 +291,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const used = new Set(days.flatMap(x => Object.keys(x.games)));
     const art = Object.fromEntries(Object.entries(act.games.art).filter(([k]) => used.has(k)));
     const rbxNames = (act.games.roblox || []).filter(n => used.has(n));
-    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art, roblox: rbxNames }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null, servers: act.shinriServers || null }), clips: act.clips || null, youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null });
+    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art, roblox: rbxNames }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null, servers: act.shinriServers || null, kills: (act.shinriKills && act.shinriKills.summary) || null }), clips: act.clips || null, youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null });
   }
   let gameTimer = null;
 
@@ -488,6 +489,24 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       const note = e.status === 401 || e.status === 403 ? 'сайт не отдаёт профиль без входа' : e.message;
       if (note !== shinriFailNote) { shinriFailNote = note; log('Shinri Reviews: не получил профиль —', note); }
     }
+  }
+  // «Домашние»: кого я убивал в матчах (по хроникам Shinri Reviews)
+  let killsBusy = false, killsNote = '';
+  async function fetchShinriKills() {
+    const uid = String(cfg.shinriUid || (act.shinri && act.shinri.uid) || '').trim();
+    if (!/^\d{1,12}$/.test(uid) || killsBusy) return;
+    killsBusy = true;
+    try {
+      act.shinriKills = act.shinriKills || {};
+      if (act.shinriKills.uid && act.shinriKills.uid !== uid) act.shinriKills = {};          // другой аккаунт — считаем заново
+      act.shinriKills.uid = uid;
+      const r = await shinri.fetchKills(uid, act.shinriKills);
+      act.shinriKills.summary = r.summary; killsNote = '';
+      if (r.fresh) { log(`Shinri: хроники ещё ${r.fresh} матчей, всего убийств ${r.summary.total}`); actDirty = true; }
+      saveAct(); if (r.fresh) schedule();
+      if (r.fresh >= 25) setTimeout(fetchShinriKills, 60_000);                           // первый раз матчей много — дальше частями
+    } catch (e) { if (e.message !== killsNote) { killsNote = e.message; log('Shinri: хроники не получены —', e.message); } }
+    finally { killsBusy = false; }
   }
   // Лобби Shinri: адреса и онлайн (для кнопки «Зайти» на сайте)
   let serversBusy = false, serversNote = '';
@@ -1122,7 +1141,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     steamTimer = setInterval(fetchSteam, 30 * 60_000); setTimeout(fetchSteam, 16_000);
     steamNowTimer = setInterval(fetchSteamNow, 180_000); setTimeout(fetchSteamNow, 6_000);
     commitsTimer = setInterval(fetchCommits, 20 * 60_000); setTimeout(fetchCommits, 20_000);
-    shinriTimer = setInterval(() => { fetchShinriProfile(); fetchShinriServers(); }, 20 * 60_000); setTimeout(fetchShinriProfile, 24_000); setTimeout(fetchShinriServers, 30_000);
+    shinriTimer = setInterval(() => { fetchShinriProfile(); fetchShinriServers(); fetchShinriKills(); }, 20 * 60_000); setTimeout(fetchShinriProfile, 24_000); setTimeout(fetchShinriServers, 30_000); setTimeout(fetchShinriKills, 45_000);
     clipsTimer = setInterval(fetchClips, 10 * 60_000); setTimeout(fetchClips, 10_000);
     listen();
   });

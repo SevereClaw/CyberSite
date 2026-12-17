@@ -136,3 +136,32 @@ console.log('ok: ник игрока не считается персонаже�
   assert.deepStrictEqual(r.list, [{ name: 'Лобби #1', addr: '1.2.3.5:28015', players: 38, max: 100 }, { name: 'Лобби #4', addr: '1.2.3.4:28016', players: 59, max: 100 }]);
   console.log('ok: лобби');
 })().catch(e => { console.error(e); process.exit(1); });
+// «Домашние»: убийства из хроник
+(async () => {
+  const { fetchKills } = require('../shinri.js');
+  const V = (id, nick, ch, name) => ({ playerId: id, nick, character: ch, name });
+  const me = V(6166, '~SevereClaw~', 'character1_2', 'Бьякуя Тогами');
+  const chron = {
+    1: { status: 'ready', deaths: [{ victim: V(10177, 'AxeSay', 'character3_9', 'Маки Харукава'), killer: me, weapon: 'Молоток', round: 1 },
+                                  { victim: V(10246, 'kanatan', 'character3_2', 'Кокичи Ома'), killer: me, weapon: 'Молоток', round: 2 },
+                                  { victim: V(380, 'artemlolper', 'character2_1', 'Хаджимэ Хината'), killer: V(10246, 'kanatan'), round: 2 },
+                                  { victim: me, killer: null }] },
+    2: { status: 'ready', deaths: [{ victim: V(10177, 'AxeSay', 'character1_1', 'Макото Наэги'), killer: Object.assign({}, me, { name: 'Нагито' }), damage: 'огонь', round: 1 }] },
+    3: { status: 'processing' } };
+  const items = [{ id: 1, state: 'ended', hasChronicle: true, startedAt: 100, players: [{ playerId: 6166, character: 'Бьякуя Тогами' }] },
+                 { id: 2, state: 'ended', hasChronicle: true, startedAt: 200, players: [{ playerId: 6166, character: 'Нагито Комаэда' }] },
+                 { id: 3, state: 'ended', hasChronicle: true, startedAt: 300, players: [] },
+                 { id: 4, state: 'ended', hasChronicle: false, startedAt: 400, players: [] }];
+  const calls = [];
+  const f = async u => { calls.push(u); const m = u.match(/matches\/(\d+)\/chronicle/);
+    return { ok: true, json: async () => m ? chron[m[1]] : { items } }; };
+  const cache = {};
+  let r = await fetchKills('6166', cache, { fetch: f, pause: 0 });
+  assert.strictEqual(r.fresh, 2);
+  assert.deepStrictEqual(r.summary.list.map(v => [v.nick, v.n, v.char, v.weapon, v.as]),
+    [['AxeSay', 2, 'Макото Наэги', 'огонь', 'Нагито Комаэда'], ['kanatan', 1, 'Кокичи Ома', 'Молоток', 'Бьякуя Тогами']]);
+  assert.deepStrictEqual([r.summary.total, r.summary.victims, r.summary.matches], [3, 2, 2]);
+  calls.length = 0; r = await fetchKills('6166', cache, { fetch: f, pause: 0 });       // второй раз — только список и недоделанная хроника
+  assert.deepStrictEqual(calls.map(u => u.replace(/^.*\/rapi/, '')), ['/tracker/players/6166/matches?limit=200', '/tracker/matches/3/chronicle']);
+  console.log('ok: домашние');
+})().catch(e => { console.error(e); process.exit(1); });
