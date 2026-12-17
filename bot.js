@@ -11,6 +11,7 @@ const shinri = require('./shinri');
 const { createRoblox, isRoblox } = require('./roblox');
 const { createOg } = require('./og');
 const clipsLib = require('./clips');
+const extras = require('./extras');
 
 const clean = v => String(v || '').trim().replace(/^["'`]+|["'`]+$/g, '').replace(/^Bot\s+/i, '').replace(/\s+/g, '');
 
@@ -212,6 +213,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   const ACT_PATH = path.join(dataDir, 'activity-data.json');
   let act = { music: { day: '', tracks: [] }, games: { days: {}, art: {} }, lastTick: 0 };
   try { act = Object.assign(act, JSON.parse(fs.readFileSync(ACT_PATH, 'utf8'))); } catch (e) {}
+  act.year = extras.seedYear(act.year, act.games && act.games.days);   // карта активности за год
   let actDirty = true, lastTrackKey = '', tickN = 0, lastGamesKey = '';
   const saveAct = () => { try { fs.writeFileSync(ACT_PATH, JSON.stringify(act)); } catch (e) {} };
   // Видео, открытые в плеере (клипы Medal, записи экрана), — не музыка
@@ -312,6 +314,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     if (games.some(g => /shinri/i.test(g))) { for (let i = games.length - 1; i >= 0; i--) if (/garry'?s\s*mod|^gmod$/i.test(games[i])) games.splice(i, 1); }
     const d = new Date().toLocaleDateString('sv-SE');
     if (games.length && delta) {
+      extras.bumpYear(act.year, d, delta / 60_000);   // за год — минуты «в игре», без суммы параллельных игр
       const day = act.games.days[d] = act.games.days[d] || {};
       for (const g of games) {
         day[g] = Math.round(((day[g] || 0) + delta / 60_000) * 10) / 10;
@@ -335,7 +338,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const used = new Set(days.flatMap(x => Object.keys(x.games)));
     const art = Object.fromEntries(Object.entries(act.games.art).filter(([k]) => used.has(k)));
     const rbxNames = (act.games.roblox || []).filter(n => used.has(n));
-    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art, roblox: rbxNames }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null, servers: act.shinriServers || null, kills: (act.shinriKills && act.shinriKills.summary) || null }), clips: act.clips || null, youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null });
+    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art, roblox: rbxNames }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null, servers: act.shinriServers || null, kills: (act.shinriKills && act.shinriKills.summary) || null }), clips: act.clips || null, youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null, achievements: hide().games ? null : (act.steamAchSum || null), programs: act.programs || null, running: hide().all ? [] : running, year: act.year || null });
   }
   let gameTimer = null;
 
@@ -511,7 +514,89 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
         log(games.length ? `Steam: за 2 недели — ${games.map(g => `${g.name} ${g.h2w} ч`).join(', ')}` : 'Steam: за 2 недели игр нет (или скрыты «Игровые данные» в приватности)');
         actDirty = true; saveAct(); schedule();
       }
+      setTimeout(fetchAchievements, 5_000);
     } catch (e) { log('Steam: не получилось —', e.message); }
+  }
+
+  // ---------- Steam: достижения по играм за 2 недели (открытая страница ?xml=1, без ключа) ----------
+  let achBusy = false;
+  async function fetchAchievements() {
+    if (achBusy || steamPaused() || !act.steam || !act.steam.profile) return;
+    achBusy = true;
+    try {
+      const games = (act.steam.games || []).filter(g => g.appid).slice(0, 6);
+      act.steamAch = act.steamAch || {};
+      for (const g of games) {
+        if (steamPaused()) break;
+        try {
+          const r = await fetch(`${act.steam.profile}/stats/${g.appid}/achievements/?xml=1&l=russian`, { signal: AbortSignal.timeout(20_000), headers: { 'User-Agent': 'Mozilla/5.0' } });
+          if (!r.ok) { steamRefused(r.status); continue; }
+          const a = extras.parseAchievements(await r.text());
+          act.steamAch[g.appid] = a ? Object.assign(a, { checked: Date.now() }) : { total: 0, checked: Date.now() };   // у игры нет достижений
+        } catch (e) {}
+        await new Promise(res => setTimeout(res, 2_500));
+      }
+      // старые игры (не играл больше месяца) убираем
+      for (const [k, v] of Object.entries(act.steamAch)) if (Date.now() - (v.checked || 0) > 30 * 864e5) delete act.steamAch[k];
+      const sum = extras.achievementsSummary(act.steamAch, games.length ? games : (act.steam.games || []));
+      const was = JSON.stringify(act.steamAchSum || null);
+      act.steamAchSum = sum;
+      if (JSON.stringify(sum) !== was) {
+        if (sum) log('Steam: достижения — ' + Object.entries(sum.games).map(([id, x]) => `${(games.find(g => g.appid == id) || {}).name || id} ${x.pct}%`).join(', '));
+        actDirty = true; saveAct(); schedule();
+      }
+    } finally { achBusy = false; }
+  }
+
+  // ---------- программы: последний релиз, скачивания, «что нового», описание из README ----------
+  let progTimer = null;
+  async function fetchPrograms() {
+    try {
+      if (!ghLogin) ghLogin = (await gh('GET', '/user')).login;
+      const repos = (await gh('GET', `/users/${ghLogin}/repos?per_page=100&type=owner`)).filter(r => !r.private && !r.fork && !r.archived);
+      const old = act.programs || {}, out = {};
+      for (const r of repos) {
+        const prev = old[r.name] || {};
+        const item = { desc: prev.desc || '' };
+        try {
+          const rel = extras.releaseSummary(await gh('GET', `/repos/${r.full_name}/releases?per_page=100`));
+          if (rel) Object.assign(item, rel);
+        } catch (e) { if (e.rateLimitUntil) throw e; Object.assign(item, prev); }
+        if (!r.description && !item.desc) {
+          try {
+            const rd = await gh('GET', `/repos/${r.full_name}/readme`);
+            item.desc = extras.readmeBlurb(Buffer.from(rd.content || '', 'base64').toString('utf8'));
+          } catch (e) { if (e.rateLimitUntil) throw e; }
+        }
+        if (r.description) item.desc = '';
+        if (item.tag || item.desc) out[r.name] = item;
+      }
+      programRepos = repos.map(r => r.name);
+      const was = JSON.stringify(act.programs || null);
+      act.programs = out;
+      if (JSON.stringify(out) !== was) {
+        const dl = Object.values(out).reduce((s, x) => s + (x.downloads || 0), 0);
+        log(`Программы: ${Object.keys(out).length} шт., скачиваний всего ${dl}`);
+        actDirty = true; saveAct(); schedule();
+      }
+    } catch (e) { log('Программы: не получилось —', e.message); }
+  }
+
+  // ---------- «сейчас запущено»: какие из моих программ открыты на этом ПК ----------
+  let running = [], runTimer = null, programRepos = null;
+  function checkRunning() {
+    if (process.platform !== 'win32') return;
+    require('child_process').execFile('tasklist', ['/fo', 'csv', '/nh'], { windowsHide: true, timeout: 15_000, maxBuffer: 4 << 20 }, (err, out) => {
+      if (err) return;
+      const names = programRepos || Object.keys(act.programs || {}).concat(Object.keys(extras.RUN_ALIASES));
+      const repos = [...new Set(names)].map(n => ({ name: n, aliases: extras.RUN_ALIASES[n] || [] }));
+      const now = extras.matchRunning(extras.parseTasklist(out), repos, ['CyberSite']);
+      if (now.join('|') !== running.join('|')) {
+        running = now;
+        log(now.length ? 'Сейчас открыто: ' + now.join(', ') : 'Мои программы закрыты');
+        actDirty = true; schedule();
+      }
+    });
   }
 
   // ---------- лента изменений: последние коммиты из публичных репозиториев ----------
@@ -1207,6 +1292,8 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     commitsTimer = setInterval(fetchCommits, 20 * 60_000); setTimeout(fetchCommits, 20_000);
     shinriTimer = setInterval(() => { fetchShinriProfile(); fetchShinriServers(); fetchShinriKills(); }, 20 * 60_000); setTimeout(fetchShinriProfile, 24_000); setTimeout(fetchShinriServers, 30_000); setTimeout(fetchShinriKills, 45_000);
     clipsTimer = setInterval(fetchClips, 10 * 60_000); setTimeout(fetchClips, 10_000);
+    progTimer = setInterval(fetchPrograms, 60 * 60_000); setTimeout(fetchPrograms, 35_000);
+    runTimer = setInterval(checkRunning, 60_000); setTimeout(checkRunning, 4_000);
     listen();
   });
 
@@ -1300,7 +1387,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     clearInterval(tgTimer);
     clearInterval(steamTimer);
     clearInterval(steamNowTimer);
-    clearInterval(commitsTimer); clearInterval(shinriTimer); clearInterval(clipsTimer);
+    clearInterval(commitsTimer); clearInterval(shinriTimer); clearInterval(clipsTimer); clearInterval(progTimer); clearInterval(runTimer);
     try { gameTick(); } catch (e) {}
     clearTimeout(timer);
     if (ntfyAbort) ntfyAbort.abort();
