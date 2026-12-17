@@ -86,3 +86,23 @@ console.log('shinri ok', JSON.stringify(d).slice(0, 300));
 // трекер прислал только имя — id находится по имени
 assert.strictEqual(parse(A('Расследование · раунд 1', 'Хаджимэ Хината · UID 5')).charId, 'character2_1');
 console.log('ok: id по имени');
+// в лобби на месте персонажа ник игрока — это не персонаж
+s = parse(A('Подготовка · раунд 1', 'SevereClaw · UID 6166'));
+assert.strictEqual(s.char, null);
+// английский трекер: имя по-английски → тот же персонаж
+s = parse(A('Investigation · round 2', 'Nagito Komaeda · UID 1'));
+assert.deepStrictEqual([s.char, s.charId], ['Нагито Комаэда', 'character2_2']);
+// старые записи с ником чистятся при запуске
+{
+  const st = { days: { '2026-12-17': { 'Бьякуя Тогами': { min: 130, matches: 1, id: null }, 'SevereClaw': { min: 21, matches: 0, id: null } } },
+    matches: [{ start: 1, end: 2, char: 'Бьякуя Тогами', chars: ['Бьякуя Тогами', 'SevereClaw', '~SevereClaw~'], ids: {},
+      timeline: [{ t: 1, char: 'SevereClaw' }, { t: 2, char: 'Бьякуя Тогами' }, { t: 3, char: '~SevereClaw~' }] }],
+    life: { matches: 1, min: 151, maxRound: 0, results: 0, evenings: {}, days: {}, night: 0, chars: { 'Бьякуя Тогами': { n: 1, min: 130 }, 'SevereClaw': { n: 0, min: 21 } } } };
+  const tr2 = createTracker(st, { now: () => Date.parse('2026-12-17T20:00:00Z') });
+  assert.deepStrictEqual(Object.keys(st.days['2026-12-17']), ['Бьякуя Тогами']);
+  assert.deepStrictEqual(st.matches[0].chars, ['Бьякуя Тогами']);
+  assert.deepStrictEqual(st.matches[0].timeline.map(p => p.char), [null, 'Бьякуя Тогами', 'Бьякуя Тогами']);
+  assert.deepStrictEqual(Object.keys(st.life.chars), ['Бьякуя Тогами']);
+  assert.deepStrictEqual(tr2.siteData().chars.map(c => c.name), ['Бьякуя Тогами']);
+}
+console.log('ok: ник игрока не считается персонажем');

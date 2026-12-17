@@ -28,9 +28,32 @@ const CHAR_IDS = {
 };
 
 // id по имени (у Бьякуи и Джунко по два id — берётся первый, портрет у них похожий)
+// английские имена (трекер на английском присылает их)
+const CHAR_EN = {
+  character1_1: 'Makoto Naegi', character1_2: 'Byakuya Togami', character1_3: 'Kiyotaka Ishimaru', character1_4: 'Mondo Owada',
+  character1_5: 'Chihiro Fujisaki', character1_6: 'Kyoko Kirigiri', character1_7: 'Sayaka Maizono', character1_8: 'Celestia Ludenberg',
+  character1_9: 'Junko Enoshima', character1_10: 'Toko Fukawa', character1_11: 'Aoi Asahina', character1_12: 'Sakura Ogami',
+  character1_13: 'Hifumi Yamada', character1_14: 'Leon Kuwata', character1_15: 'Yasuhiro Hagakure', character1_16: 'Mukuro Ikusaba',
+  character1_17: 'Junko Enoshima', character2_1: 'Hajime Hinata', character2_2: 'Nagito Komaeda', character2_3: 'Gundham Tanaka',
+  character2_4: 'Fuyuhiko Kuzuryu', character2_5: 'Ibuki Mioda', character2_6: 'Sonia Nevermind', character2_7: 'Chiaki Nanami',
+  character2_8: 'Mikan Tsumiki', character2_9: 'Peko Pekoyama', character2_10: 'Mahiru Koizumi', character2_11: 'Akane Owari',
+  character2_12: 'Hiyoko Saionji', character2_13: 'Byakuya Togami', character2_14: 'Nekomaru Nidai', character2_15: 'Teruteru Hanamura',
+  character2_16: 'Kazuichi Soda', character3_1: 'Shuichi Saihara', character3_2: 'Kokichi Oma', character3_3: 'K1-B0',
+  character3_4: 'Kaito Momota', character3_5: 'Rantaro Amami', character3_6: 'Korekiyo Shinguji', character3_7: 'Gonta Gokuhara',
+  character3_8: 'Kaede Akamatsu', character3_9: 'Maki Harukawa', character3_10: 'Tenko Chabashira', character3_11: 'Miu Iruma',
+  character3_12: 'Himiko Yumeno', character3_13: 'Kirumi Tojo', character3_14: 'Tsumugi Shirogane', character3_15: 'Angie Yonaga',
+  character3_16: 'Ryoma Hoshi', character4_1: 'Komaru Naegi', character4_2: 'Jataro Kemuri', character4_3: 'Masaru Daimon',
+  character4_4: 'Nagisa Shingetsu', character4_5: 'Kotoko Utsugi', character4_6: 'Monaca Towa', character5_1: 'Ryoko Otonashi',
+  character10_1: 'Monokuma', character10_2: 'Monotaro', character10_3: 'Monosuke', character10_4: 'Monodam',
+  character10_5: 'Monokid', character10_6: 'Monophanie', character10_7: 'Monomi', skin_1_2_2: 'Kaguya Togami',
+  skin2_4_1: 'Fuyuko Kuzuryu', skin2_9_1: 'Rei Pekoyama',
+};
+const norm = t => String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 const NAME_IDS = {};
-for (const [id, n] of Object.entries(CHAR_IDS)) if (!NAME_IDS[n]) NAME_IDS[n] = id;
-const idOf = name => NAME_IDS[String(name || '').trim()] || null;
+for (const [id, n] of [...Object.entries(CHAR_IDS), ...Object.entries(CHAR_EN)]) if (!NAME_IDS[norm(n)]) NAME_IDS[norm(n)] = id;
+const idOf = name => NAME_IDS[norm(name)] || null;
+// персонаж ли это вообще: в лобби трекер пишет на месте персонажа ник игрока («SevereClaw»)
+const isChar = name => !!idOf(name);
 const STAGES = ['Подготовка к суду', 'Подготовка', 'Расследование', 'Классный суд', 'Голосование', 'Казнь', 'Конец раунда', 'Конец игры', 'День', 'Ночь', 'Игра',
   'Preparation', 'Investigation', 'Class trial', 'Voting', 'Execution', 'End of round', 'End of game', 'Day', 'Night', 'Game'];
 const STATUS = /^(В матче|In a match|Итоги матча|Match results|Ищет игру|Looking for a game|В хабе|In the hub|Игра найдена|Match found|Принимает матч|Accepting the match|Матч начинается|Match starting|Все приняли, загрузка|Everyone accepted, loading|В Shinri Trial|In Shinri Trial|В главном меню|In the main menu)$/i;
@@ -66,7 +89,8 @@ function parse(a) {
   const id = fm ? decodeURIComponent(fm[1]) : null;
   if (id && CHAR_IDS[id]) { o.charId = id; if (!o.char || CHAR_IDS[o.char]) o.char = CHAR_IDS[id]; }
   else if (o.char && CHAR_IDS[o.char]) { o.charId = o.char; o.char = CHAR_IDS[o.char]; }
-  else if (o.char && idOf(o.char)) o.charId = idOf(o.char);          // трекер прислал только имя — id по имени
+  else if (o.char && idOf(o.char)) { o.charId = idOf(o.char); o.char = CHAR_IDS[o.charId]; }   // трекер прислал только имя — id по имени
+  else o.char = null;                                                   // не персонаж: в лобби там ник игрока
   if (/итоги матча|match results/i.test(o.status || '')) o.phase = 'results';
   else if (o.stage || o.round || o.chapter || (o.char && o.server)) o.phase = 'match';
   else if (/^(в матче|in a match|матч начинается|match starting|все приняли|everyone accepted)/i.test(o.status || '')) o.phase = 'match';
@@ -88,6 +112,21 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
   store.days = store.days && typeof store.days === 'object' ? store.days : {};
   store.cur = store.cur || null;
   store.ach = store.ach && typeof store.ach === 'object' ? store.ach : {};
+  // старые записи: убрать ник игрока, который раньше считался персонажем (в лобби трекер пишет ник)
+  {
+    const clean = o => { if (o && typeof o === 'object') for (const n of Object.keys(o)) if (!isChar(n)) delete o[n]; };
+    for (const day of Object.values(store.days)) clean(day);
+    if (store.life) clean(store.life.chars);
+    if (store.cur) clean(store.cur.chars);
+    for (const m of [...store.matches, store.cur].filter(Boolean)) {
+      if (Array.isArray(m.chars)) m.chars = m.chars.filter(isChar);
+      if (m.char && !isChar(m.char)) m.char = (m.chars && m.chars[0]) || null;
+      if (m.ids) clean(m.ids);
+      let last = null;
+      for (const p of m.timeline || []) { if (p.char && !isChar(p.char)) p.char = last; else if (p.char) last = p.char; }
+    }
+    if (store.cur && store.cur.lastChar && !isChar(store.cur.lastChar)) store.cur.lastChar = null;
+  }
   let changed = false;
   const dayKeyOf = t => new Date(t).toLocaleDateString('sv-SE');
   // вечер — с 17:00 до 05:00 следующего дня (матчи после полуночи — тот же вечер)
@@ -261,4 +300,4 @@ async function fetchProfile(uid, { fetch: f = fetch, base = REVIEWS_BASE } = {})
   };
 }
 
-module.exports = { SHINRI_APP, CHAR_IDS, idOf, isShinri, parse, createTracker, fetchProfile };
+module.exports = { SHINRI_APP, CHAR_IDS, idOf, isChar, isShinri, parse, createTracker, fetchProfile };
