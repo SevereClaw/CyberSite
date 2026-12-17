@@ -5,13 +5,14 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { Client, GatewayIntentBits, Events, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+const { Client, GatewayIntentBits, Events, ChannelType, PermissionFlagsBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const { createGuard, cleanLine, cleanText, fingerprint } = require('./guard');
 const shinri = require('./shinri');
 const { createRoblox, isRoblox } = require('./roblox');
 const { createOg } = require('./og');
 const clipsLib = require('./clips');
 const extras = require('./extras');
+const visits = require('./visits');
 
 const clean = v => String(v || '').trim().replace(/^["'`]+|["'`]+$/g, '').replace(/^Bot\s+/i, '').replace(/\s+/g, '');
 
@@ -957,6 +958,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       friends: friendList().map(f => ({ id: String(f.id), name: f.name || '' })),
       discordClientId: cfg.discordClientSecret && client.application ? client.application.id : null,
       telegramBot: cfg.telegramBotToken && cfg.telegramBotName ? cfg.telegramBotName.replace(/^@/, '') : null,
+      inbox: inboxUrl(),        // куда сайт шлёт заходы, отзывы и вопросы (вебхук скрытого канала)
     };
   }
 
@@ -1096,32 +1098,64 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       if (skipped) logChannel.send(`…и ещё ${skipped} заход(ов) за минуту, не стал спамить.`).catch(() => {});
       minuteStart = Date.now(); sentThisMinute = 0; skipped = 0;
     }
-    if (++sentThisMinute > 15) { skipped++; return; }
-    try { await logChannel.send(payload); } catch (e) { log(/Cannot send messages to this user|50007/.test(e.message) ? 'Не могу написать тебе в личку: в Discord закрыты сообщения от участников сервера (ПКМ по серверу → Настройки конфиденциальности → Личные сообщения)' : 'Не смог написать про гостя: ' + e.message); }
+    if (++sentThisMinute > 15) { skipped++; return null; }
+    try { return await logChannel.send(payload); } catch (e) { log(/Cannot send messages to this user|50007/.test(e.message) ? 'Не могу написать тебе в личку: в Discord закрыты сообщения от участников сервера (ПКМ по серверу → Настройки конфиденциальности → Личные сообщения)' : 'Не смог написать про гостя: ' + e.message); return null; }
   }
 
-  const SRC_RU = { tg: 'из Telegram', ds: 'из Discord', yt: 'с YouTube', steam: 'из Steam', gh: 'с GitHub', search: 'из поиска', direct: 'напрямую', other: 'с другого сайта' };
-  const DEV_OK = ['Android', 'iOS', 'Windows', 'Mac', 'Linux', '?'];
-  function onVisit(m) {
+  const SRC_RU = visits.SRC_FROM;
+  // Карточки заходов: по vid гостя — сообщение в Discord, чтобы дописать в него, что он делал и кто он.
+  const visitCards = new Map();
+  function rememberCard(vid, msg, embed) {
+    if (!vid || !msg) return;
+    visitCards.set(vid, { msg, embed, at: Date.now(), edits: 0 });
+    for (const [k, c] of visitCards) if (Date.now() - c.at > 6 * 3600_000) visitCards.delete(k);
+  }
+  async function editCard(vid, fn) {
+    const c = vid && visitCards.get(vid);
+    if (!c || c.edits >= 8) return false;
+    c.embed = fn(c.embed); c.edits++;
+    try { await c.msg.edit({ embeds: [new EmbedBuilder(c.embed)] }); return true; } catch (e) { return false; }
+  }
+  async function onVisit(m) {
     if (!guard.freshVisit(m.vid) || !guard.allow('visit')) return;
-    const src = SRC_RU[m.src] ? m.src : 'other';
-    const dev = DEV_OK.includes(m.dev) ? m.dev : '?';
+    const v = visits.cleanVisit(m);
     const d = today();
     vis.total++;
     vis.days[d] = (vis.days[d] || 0) + 1;
     vis.srcDays[d] = vis.srcDays[d] || {};
-    vis.srcDays[d][src] = (vis.srcDays[d][src] || 0) + 1;
+    vis.srcDays[d][v.src] = (vis.srcDays[d][v.src] || 0) + 1;
     for (const k of Object.keys(vis.days)) if (k < new Date(Date.now() - 40 * 864e5).toLocaleDateString('sv-SE')) { delete vis.days[k]; delete vis.srcDays[k]; }
+    // сколько раз этот браузер уже заходил (по vid; до 3000 последних гостей)
+    vis.seen = vis.seen || {};
+    let prev = null;
+    if (m.vid) {
+      const was = vis.seen[m.vid];
+      prev = { n: (was ? was.n : 0) + 1, first: was ? was.first : Date.now(), last: was ? was.last : 0 };
+      vis.seen[m.vid] = { n: prev.n, first: prev.first, last: Date.now() };
+      const keys = Object.keys(vis.seen);
+      if (keys.length > 3000) keys.sort((a, b) => vis.seen[a].last - vis.seen[b].last).slice(0, keys.length - 3000).forEach(k => delete vis.seen[k]);
+    }
     saveVis();
-    say(`👁 Кто-то зашёл на сайт ${SRC_RU[src]} · ${dev}${m.back ? ' · уже был раньше' : ''} · сегодня ${vis.days[d]}-й`);
-    log(`Гость ${SRC_RU[src]}, ${dev}`);
-    emit('visit', { text: `Зашли ${SRC_RU[src]} · ${dev}${m.back ? ' · уже был' : ''}`, time: Date.now() });
+    const embed = visits.visitEmbed(v, { today: vis.days[d], total: vis.total }, prev);
+    const msg = await say({ embeds: [new EmbedBuilder(embed)] });
+    rememberCard(m.vid, msg, embed);
+    const short = `${SRC_RU[v.src]} · ${[v.dev, v.br].filter(x => x && x !== '?').join(' ') || '?'}${prev && prev.n > 1 ? ` · ${prev.n}-й раз` : ''}`;
+    log('Гость ' + short);
+    emit('visit', { text: 'Зашли ' + short, time: Date.now() });
+  }
+  // Гость ушёл со страницы: сколько пробыл, что смотрел, что нажимал — дописываем в его карточку.
+  async function onLeave(m) {
+    if (!m.vid || !guard.allow('leave')) return;
+    const l = visits.cleanLeave(m);
+    if (l.dur < 1000) return;
+    const ok = await editCard(m.vid, e => visits.withLeave(e, l));
+    if (ok) log(`Гость пробыл ${visits.fmtDur(l.dur)}${l.secs.length ? ', смотрел: ' + l.secs.map(k => visits.SECTIONS[k]).join(', ') : ''}`);
   }
 
   const WHO_RU = { friend: 'Друг', acq: 'Знакомый', stranger: 'Незнакомец' };
   const WHO_EMO = { friend: '🫂', acq: '🤝', stranger: '👤' };
   const answered = new Set();
-  function onWho(m) {
+  async function onWho(m) {
     if (!WHO_RU[m.a]) return;
     const key = m.vid;
     if (key && answered.has(key)) return;            // один ответ с одного браузера за запуск
@@ -1130,9 +1164,12 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     vis.who = vis.who || {};
     vis.who[m.a] = (vis.who[m.a] || 0) + 1;
     saveVis();
-    const src = SRC_RU[m.src] ? SRC_RU[m.src] : '';
-    const dev = DEV_OK.includes(m.dev) ? m.dev : '';
-    say(`${WHO_EMO[m.a]} Новый гость${src ? ' ' + src : ''}${dev ? ' · ' + dev : ''} ответил, кто он тебе: **${WHO_RU[m.a]}**`);
+    // ответ на опрос — прямо в карточку захода; если карточки нет (бот перезапускался) — отдельной
+    if (!(await editCard(m.vid, e => visits.withWho(e, m.a)))) {
+      const v = visits.cleanVisit(m);
+      say({ embeds: [new EmbedBuilder({ color: 0x66e0ff, title: `${WHO_EMO[m.a]} Гость ответил, кто он тебе: ${WHO_RU[m.a]}`,
+        description: `${visits.SRC[v.src].emo} ${SRC_RU[v.src]}${v.dev !== '?' ? ' · ' + v.dev : ''}`, timestamp: new Date().toISOString() })] });
+    }
     log(`Опрос: ${WHO_RU[m.a]}`);
     emit('visit', { text: `Ответил на опрос: ${WHO_RU[m.a]}`, time: Date.now() });
   }
@@ -1182,8 +1219,107 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       avatar: data.photo_url || null, url: data.username ? `https://t.me/${data.username}` : null, time: Date.now() });
   }
 
-  // ---------- приём событий с сайта через ntfy ----------
-  const FLOOD_RU = { visit: 'заходов', who: 'ответов на опрос', review: 'отзывов', reviewDay: 'отзывов сверх суточного лимита', login: 'попыток отметиться', ask: 'вопросов', askDay: 'вопросов сверх суточного лимита' };
+  // ---------- приём событий с сайта ----------
+  // Одно событие может прийти дважды (вебхук и ntfy) — у каждого свой id «e» с сайта.
+  const seenEid = new Map();
+  function freshEid(e) {
+    if (!e) return true;
+    e = String(e).slice(0, 24);
+    if (seenEid.has(e)) return false;
+    seenEid.set(e, Date.now());
+    if (seenEid.size > 3000) for (const k of [...seenEid.keys()].slice(0, 1000)) seenEid.delete(k);
+    return true;
+  }
+  function dispatch(m) {
+    if (!freshEid(m.e)) return;
+    if (m.t === 'visit') onVisit(m);
+    else if (m.t === 'leave') onLeave(m);
+    else if (m.t === 'who') onWho(m);
+    else if (m.t === 'review') onReview(m);
+    else if (m.t === 'ask') onAsk(m);
+    else if (m.t === 'login' && (m.via === 'discord' || m.via === 'telegram')) {
+      if (!guard.allow('login')) return;
+      if (m.via === 'discord') onDiscordLogin(m.code); else onTelegramLogin(m.user);
+    }
+  }
+
+  // Основной путь (с 16.12.2026): ntfy.sh больше не принимает сообщения со страниц других сайтов.
+  // Сайт шлёт события в вебхук скрытого канала #cybersite-inbox на твоём сервере; бот читает их
+  // через сам вебхук (Message Content Intent не нужен) и сразу стирает. Удалят вебхук — бот сделает новый.
+  let inbox = null, inboxChannelId = null, inboxBusy = null, inboxTimer = null, inboxWarned = '';
+  const takenMsgs = new Set();
+  function inboxUrl() { return inbox ? `https://discord.com/api/webhooks/${inbox.id}/${inbox.token}` : null; }
+  async function findInboxChannel() {
+    const want = String(cfg.inboxChannel || '').trim().match(/(\d{17,20})\s*$/);
+    if (want) { const ch = await client.channels.fetch(want[1]).catch(() => null); if (ch && ch.isTextBased() && ch.guildId) return ch; }
+    await guild.channels.fetch().catch(() => {});
+    const found = guild.channels.cache.find(c => c.type === ChannelType.GuildText && c.name === 'cybersite-inbox');
+    if (found) return found;
+    try {
+      const ch = await guild.channels.create({
+        name: 'cybersite-inbox', type: ChannelType.GuildText,
+        topic: 'Служебный канал CyberSite: сюда сайт присылает заходы, отзывы и вопросы. Бот читает и сразу стирает.',
+        permissionOverwrites: [
+          { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.MentionEveryone] },
+          { id: client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.ManageWebhooks, PermissionFlagsBits.SendMessages] },
+        ],
+      });
+      log('Создал скрытый канал #cybersite-inbox — через него сайт присылает гостей, отзывы и вопросы');
+      return ch;
+    } catch (e) {
+      // нет права «Управлять каналами» — запасной вариант: канал с клипами (сообщения там не задерживаются)
+      const alt = clipsChannelId() && await client.channels.fetch(clipsChannelId()).catch(() => null);
+      if (alt) return alt;
+      throw new Error('не могу создать канал (' + e.message + ')');
+    }
+  }
+  function setupInbox(recreate = false) {
+    if (inboxBusy) return inboxBusy;
+    inboxBusy = (async () => {
+      if (!guild) return;
+      try {
+        const ch = await findInboxChannel();
+        const hooks = await ch.fetchWebhooks();
+        let hook = [...hooks.values()].find(h => h.token && h.owner && h.owner.id === client.user.id && h.name === 'CyberSite · сайт') || null;
+        if (hook && recreate) { await hook.delete('вебхук сайта пересоздаётся').catch(() => {}); hook = null; }
+        if (!hook) hook = await ch.createWebhook({ name: 'CyberSite · сайт', reason: 'приём событий с сайта severeclaw.github.io' });
+        const changed = !inbox || inbox.id !== hook.id;
+        inbox = hook; inboxChannelId = ch.id; inboxWarned = '';
+        if (changed) {
+          log(`Слушаю сайт через вебхук в #${ch.name}`);
+          emit('ntfy', { state: 'ok', text: 'сайт подключён' });
+          visDirty = true; schedule();                   // адрес вебхука уходит на сайт в presence.json
+        }
+        await sweepInbox();
+      } catch (e) {
+        const note = /Missing Permissions|50013/.test(e.message) ? 'боту не хватает прав «Управлять вебхуками» (и «Управлять каналами», чтобы создать #cybersite-inbox). Выдай их роли бота или укажи готовый канал в настройках.' : e.message;
+        if (note !== inboxWarned) { inboxWarned = note; log('Приём событий с сайта не работает:', note); emit('ntfy', { state: 'error', text: 'сайт не подключён: ' + note }); }
+      }
+    })().finally(() => { inboxBusy = null; });
+    return inboxBusy;
+  }
+  async function takeInbox(id) {
+    if (!inbox || takenMsgs.has(id)) return;
+    takenMsgs.add(id);
+    if (takenMsgs.size > 2000) for (const k of [...takenMsgs].slice(0, 1000)) takenMsgs.delete(k);
+    let msg;
+    try { msg = await inbox.fetchMessage(id); }
+    catch (e) { if (e.code === 10015) { inbox = null; setupInbox(); } return; }
+    inbox.deleteMessage(id).catch(() => {});
+    const raw = String(msg.content || '').trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '');
+    const m = guard.parse(raw);
+    if (m) dispatch(m);
+  }
+  async function sweepInbox() {
+    if (!inbox || !inboxChannelId) return;
+    const ch = await client.channels.fetch(inboxChannelId).catch(() => null); if (!ch) return;
+    const list = await ch.messages.fetch({ limit: 100 }).catch(() => null); if (!list) return;
+    const mine = [...list.values()].filter(x => x.webhookId === inbox.id).sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+    for (const x of mine) await takeInbox(x.id);
+  }
+
+  // ---------- старый путь: ntfy (подписка работает; публиковать с сайта ntfy.sh больше не даёт) ----------
+  const FLOOD_RU = { visit: 'заходов', who: 'ответов на опрос', review: 'отзывов', reviewDay: 'отзывов сверх суточного лимита', login: 'попыток отметиться', leave: 'уходов', ask: 'вопросов', askDay: 'вопросов сверх суточного лимита' };
   const guard = createGuard({ onFlood: (by, total) => {
     const parts = Object.entries(by).map(([k, n]) => `${FLOOD_RU[k] || k}: ${n}`).join(', ');
     log(`Похоже, в канал сайта шлют спам — отбросил лишнее (${parts})`);
@@ -1191,7 +1327,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     say(`⚠️ В канал сайта пришло слишком много событий сразу, лишнее не засчитал (${parts}). Если это повторяется, кто-то шлёт их не с сайта.`);
   } });
   const TOPIC = cfg.ntfyTopic || 'sc-site-u1bacv0rngvi2x';
-  let ntfySince = cfg.ntfySince || '1h';
+  let ntfySince = cfg.ntfySince || '1h', ntfyOnce = false, ntfyFails = 0;
   async function listen() {
     while (!stopped) {
       try {
@@ -1200,8 +1336,8 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
         let idle = setTimeout(() => ab.abort(), 120_000);
         const r = await fetch(`https://ntfy.sh/${TOPIC}/json?since=${encodeURIComponent(ntfySince)}`, { signal: ntfyAbort.signal });
         if (!r.ok) throw new Error('ntfy ' + r.status);
-        log('Слушаю сайт (ntfy)');
-        emit('ntfy', { state: 'ok', text: 'сайт подключён' });
+        if (!ntfyOnce) { ntfyOnce = true; log('Слушаю и старый канал ntfy (на случай, если ntfy.sh снова разрешит сайтам писать)'); }
+        ntfyFails = 0;
         let buf = '';
         const dec = new TextDecoder();
         for await (const chunk of r.body) {
@@ -1216,23 +1352,14 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
             ntfySince = ev.id;
             if (cfg.ntfySince !== ev.id) { cfg.ntfySince = ev.id; saveCfg(); }
             const m = guard.parse(ev.message);
-            if (!m) continue;
-            if (m.t === 'visit') onVisit(m);
-            else if (m.t === 'who') onWho(m);
-            else if (m.t === 'review') onReview(m);
-            else if (m.t === 'ask') onAsk(m);
-            else if (m.t === 'login' && (m.via === 'discord' || m.via === 'telegram')) {
-              if (!guard.allow('login')) continue;
-              if (m.via === 'discord') onDiscordLogin(m.code); else onTelegramLogin(m.user);
-            }
+            if (m) dispatch(m);
           }
         }
         throw new Error('соединение закрыто');
       } catch (e) {
         if (stopped) return;
-        log('ntfy:', e.message, '— переподключаюсь через 10 с');
-        emit('ntfy', { state: 'error', text: 'нет связи с ntfy.sh: ' + e.message });
-        await new Promise(r => setTimeout(r, 10_000));
+        if (++ntfyFails % 30 === 1) log('ntfy:', e.message, '— переподключаюсь (это запасной канал, основной — вебхук)');
+        await new Promise(r => setTimeout(r, Math.min(300_000, 10_000 * ntfyFails)));
       }
     }
   }
@@ -1294,6 +1421,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     clipsTimer = setInterval(fetchClips, 10 * 60_000); setTimeout(fetchClips, 10_000);
     progTimer = setInterval(fetchPrograms, 60 * 60_000); setTimeout(fetchPrograms, 35_000);
     runTimer = setInterval(checkRunning, 60_000); setTimeout(checkRunning, 4_000);
+    setupInbox(); inboxTimer = setInterval(() => setupInbox(), 5 * 60_000);
     listen();
   });
 
@@ -1341,7 +1469,11 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     if (n.id === cfg.ownerId || o.channelId === mine || n.channelId === mine) schedule();
   });
   // новый клип в канале MidnightClips — обновить «Моменты» сразу, не дожидаясь проверки раз в 10 минут
-  client.on(Events.MessageCreate, m => { if (m.channelId === clipsChannelId() && m.webhookId) setTimeout(fetchClips, 5_000); });
+  client.on(Events.MessageCreate, m => {
+    if (inbox && m.webhookId === inbox.id) { takeInbox(m.id); return; }
+    if (m.channelId === clipsChannelId() && m.webhookId) setTimeout(fetchClips, 5_000);
+  });
+  client.on(Events.WebhooksUpdate, ch => { if (ch && ch.id === inboxChannelId) setupInbox(); });
   client.on(Events.PresenceUpdate, (_old, p) => { if (p.guild && p.guild.id === guild?.id && IDS.includes(p.userId)) schedule(); });
   client.on(Events.UserUpdate, (_old, u) => { if (IDS.includes(u.id)) schedule(); });
   client.on(Events.GuildMemberAdd, m => { if (IDS.includes(m.id)) schedule(); });
@@ -1387,7 +1519,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     clearInterval(tgTimer);
     clearInterval(steamTimer);
     clearInterval(steamNowTimer);
-    clearInterval(commitsTimer); clearInterval(shinriTimer); clearInterval(clipsTimer); clearInterval(progTimer); clearInterval(runTimer);
+    clearInterval(commitsTimer); clearInterval(shinriTimer); clearInterval(clipsTimer); clearInterval(progTimer); clearInterval(runTimer); clearInterval(inboxTimer);
     try { gameTick(); } catch (e) {}
     clearTimeout(timer);
     if (ntfyAbort) ntfyAbort.abort();

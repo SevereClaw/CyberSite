@@ -16,7 +16,7 @@ const CFG_PATH = path.join(DATA, 'config.json');
 // Discord-сервер, где сидит бот и видит статусы. Сменить можно в «Настройках» → «ID сервера».
 const SITE_GUILD = '1571960941875040298';
 const DEFAULTS = {
-  discordToken: '', githubToken: '', guildId: SITE_GUILD, logChannelId: '', lobbyChannel: '',
+  discordToken: '', githubToken: '', guildId: SITE_GUILD, logChannelId: '', lobbyChannel: '', inboxChannel: '',
   discordClientSecret: '', telegramBotToken: '', telegramBotName: '',
   ownerId: '326495406970109962',
   friends: ['952898114321281084', '552120303153578015', '813521412165861397', '839747625887465482', '985113810266386432', '983770743198347294'].map(id => ({ id, name: '' })),
