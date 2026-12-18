@@ -289,13 +289,17 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     if (act.music.day !== d) { act.music = { day: d, tracks: [] }; actDirty = true; }
     const a = u && u.activities.find(x => x.type === 2 && x.details && !isVideoFile(x.details, x.state));   // без названия (строка 1 — текст песни) и видео не записываем
     if (!a) { lastTrackKey = ''; return; }
-    const key = [a.name, a.details, a.state].join('|');
+    // пауза — тот же трек: метку «⏸ На паузе ·» в ключ и в историю не берём
+    const unpause = t => typeof t === 'string' ? (t.replace(/^\s*(⏸\uFE0F?\s*)?(на паузе|paused|пауза)\s*[•·:|—-]?\s*/i, '').replace(/^\s*⏸\uFE0F?\s*/, '').trim() || null) : t;
+    const title = unpause(a.details) || a.details, artist = unpause(a.state);
+    const key = [a.name, title, artist].join('|');
     if (key === lastTrackKey) return;
     lastTrackKey = key;
     const last = act.music.tracks[0];
     if (last && last.key === key && Date.now() - last.time < 15 * 60_000) return;   // тот же трек после перезапуска
     const t = a.timestamps;
-    act.music.tracks.unshift({ key, title: a.details, artist: a.state || null, app: a.name,
+    if (last && last.title === title && (last.artist || null) === (artist || null)) return;   // и после паузы — не новый
+    act.music.tracks.unshift({ key, title, artist: artist || null, app: a.name,
       cover: coverOf(a), time: Date.now(), dur: t && t.start && t.end ? t.end - t.start : null });
     act.music.tracks.length = Math.min(act.music.tracks.length, 10);
     actDirty = true; saveAct(); schedule();
