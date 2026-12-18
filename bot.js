@@ -304,6 +304,22 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     act.music.tracks.length = Math.min(act.music.tracks.length, 10);
     actDirty = true; saveAct(); schedule();
   }
+  // Картинки для всех игр недели: если игра шла, пока Steam был недоступен (429), арт не нашёлся —
+  // спрашиваем ещё раз уже после игры, не чаще раза в 30 минут на игру.
+  const artTried = new Map();
+  function fillArt(now) {
+    const week = new Date(now - 7 * 864e5).toLocaleDateString('sv-SE');
+    const names = new Set();
+    for (const [d, day] of Object.entries(act.games.days)) if (d >= week) Object.keys(day).forEach(g => names.add(g));
+    for (const g of names) {
+      if (act.games.art[g] || /^(shinri\s*(tracker|trial)|roblox)$/i.test(g) || (act.games.roblox || []).includes(g)) continue;
+      const a = artCache.get(g);
+      if (a && a.header) { act.games.art[g] = a.header; actDirty = true; continue; }
+      const t = artTried.get(g) || { at: 0, n: 0 };
+      if (t.n >= 4 || now - t.at < 30 * 60_000) continue;                    // не больше 4 попыток на игру за запуск
+      artTried.set(g, { at: now, n: t.n + 1 }); artCache.delete(g); lookupArt(g);
+    }
+  }
   function gameTick() {
     const now = Date.now();
     const delta = act.lastTick ? Math.min(now - act.lastTick, 120_000) : 0;
@@ -329,6 +345,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     }
     const old = new Date(now - 14 * 864e5).toLocaleDateString('sv-SE');
     for (const k of Object.keys(act.games.days)) if (k < old) delete act.games.days[k];
+    fillArt(now);
     try { trackShinri(m ? privacy(snapshotUser(m)) : null); } catch (e) { log('Shinri:', e.message); }
     saveAct();
     const gk = games.join('|');
