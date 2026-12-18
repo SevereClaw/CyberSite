@@ -343,7 +343,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const used = new Set(days.flatMap(x => Object.keys(x.games)));
     const art = Object.fromEntries(Object.entries(act.games.art).filter(([k]) => used.has(k)));
     const rbxNames = (act.games.roblox || []).filter(n => used.has(n));
-    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art, roblox: rbxNames }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null, servers: act.shinriServers || null, kills: (act.shinriKills && act.shinriKills.summary) || null }), clips: act.clips || null, youtube: act.youtube || null, telegram: act.telegram || null, steam: act.steam || null, commits: act.commits || null, achievements: hide().games ? null : (act.steamAchSum || null), programs: act.programs || null, running: hide().all ? [] : running, year: act.year || null });
+    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art, roblox: rbxNames }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null, servers: act.shinriServers || null, kills: (act.shinriKills && act.shinriKills.summary) || null }), clips: act.clips || null, youtube: act.youtube || null, telegram: act.telegram || null, tgMediaV: tgMedia.v || null, steam: act.steam || null, commits: act.commits || null, achievements: hide().games ? null : (act.steamAchSum || null), programs: act.programs || null, running: hide().all ? [] : running, year: act.year || null });
   }
   let gameTimer = null;
 
@@ -374,13 +374,57 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     .map(c => String(c).trim().replace(/^https?:\/\/t\.me\/(s\/)?/i, '').replace(/^@/, '').replace(/\/.*$/, '')).filter(c => /^\w{4,}$/.test(c));
   const unhtml = t => String(t || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).trim();
+  // Запросы к t.me / YouTube: сначала обычный fetch, а если сеть «не пускает» (VPN не в режиме TUN —
+  // Node идёт мимо прокси), повторяем через сетевой стек Electron: он, как Chrome, ходит через системный прокси.
+  let elNet = null; try { elNet = require('electron').net; } catch (e) {}
+  async function xfetch(url, opts = {}) {
+    try { return await fetch(url, opts); }
+    catch (e) {
+      if (!elNet || !elNet.fetch) throw e;
+      try { return await elNet.fetch(url, Object.assign({}, opts, { signal: opts.signal || AbortSignal.timeout(20_000) })); }
+      catch (e2) { throw new Error(`${e.message}; через системный прокси тоже — ${e2.message}`); }
+    }
+  }
+  // Фото постов Telegram лежат на CDN по временным ссылкам — через несколько дней они дают 404.
+  // Поэтому бот сам скачивает их, ужимает (до 560 px, JPEG) и кладёт копии в telegram-media.json.
+  let tgMedia = { v: '', m: {} }, mediaDirty = false;
+  try { tgMedia = Object.assign(tgMedia, JSON.parse(fs.readFileSync(path.join(dataDir, 'telegram-media.json'), 'utf8'))); } catch (e) {}
+  async function shrinkImage(url, width) {
+    let ni = null; try { ni = require('electron').nativeImage; } catch (e) { return null; }
+    if (!ni) return null;
+    const r = await xfetch(url, { signal: AbortSignal.timeout(20_000), headers: { 'User-Agent': 'Mozilla/5.0' } });
+    if (!r.ok) return null;
+    let img = ni.createFromBuffer(Buffer.from(await r.arrayBuffer()));
+    if (img.isEmpty()) return null;
+    const sz = img.getSize();
+    if (sz.width > width) img = img.resize({ width, quality: 'good' });
+    return 'data:image/jpeg;base64,' + img.toJPEG(72).toString('base64');
+  }
+  async function mirrorTelegram(chans) {
+    const want = {};
+    for (const c of chans) {
+      if (c.avatar) want['avatar:' + c.channel] = [c.avatar, 96];
+      for (const p of c.posts || []) (p.photos || []).slice(0, 4).forEach((u, i) => { want[`${p.id}#${i}`] = [u, 560]; });
+    }
+    let changed = false;
+    for (const k of Object.keys(tgMedia.m)) if (!want[k]) { delete tgMedia.m[k]; changed = true; }
+    for (const [k, [u, w]] of Object.entries(want)) {
+      if (tgMedia.m[k] && !k.startsWith('avatar:')) continue;            // фото поста не меняется; аватарку обновляем
+      try { const d = await shrinkImage(u, w); if (d && d !== tgMedia.m[k]) { tgMedia.m[k] = d; changed = true; } } catch (e) {}
+    }
+    if (!changed) return;
+    tgMedia.v = Date.now().toString(36);
+    try { fs.writeFileSync(path.join(dataDir, 'telegram-media.json'), JSON.stringify(tgMedia)); } catch (e) {}
+    mediaDirty = true; actDirty = true; schedule();
+    log(`Telegram: сохранил копии фото (${Object.keys(tgMedia.m).length} шт.) — на сайте они не протухнут`);
+  }
   async function fetchTelegram() {
     const list = tgChannels();
     if (!list.length) { if (act.telegram) { act.telegram = null; actDirty = true; schedule(); } return; }
     const out = [];
     for (const c of list) {
       try {
-        const r = await fetch(`https://t.me/s/${c}`, { signal: AbortSignal.timeout(20_000), headers: { 'User-Agent': 'Mozilla/5.0', 'Accept-Language': 'ru' } });
+        const r = await xfetch(`https://t.me/s/${c}`, { signal: AbortSignal.timeout(20_000), headers: { 'User-Agent': 'Mozilla/5.0', 'Accept-Language': 'ru' } });
         if (!r.ok) throw new Error('t.me ' + r.status);
         const html = await r.text();
         const title = unhtml((html.match(/<div class="tgme_channel_info_header_title"[^>]*>([\s\S]*?)<\/div>/) || [])[1]);
@@ -424,6 +468,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const was = JSON.stringify(act.telegram);
     act.telegram = out;
     if (JSON.stringify(out) !== was) { log(`Telegram: последний пост в @${out[0].channel}`); actDirty = true; saveAct(); schedule(); }
+    mirrorTelegram(out).catch(e => log('Telegram: копии фото —', e.message));
   }
 
   // ---------- Steam: во что играл за 2 недели (открытый профиль ?xml=1, без ключа) ----------
@@ -732,7 +777,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   const ytHandle = () => String(cfg.youtube || '@SevereClaw').trim();
   const unxml = t => String(t || '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
   async function ytGet(url) {
-    const r = await fetch(url, { signal: AbortSignal.timeout(20_000),
+    const r = await xfetch(url, { signal: AbortSignal.timeout(20_000),
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36',
         'Accept-Language': 'ru,en;q=0.8', Cookie: 'CONSENT=YES+1; SOCS=CAI' } });
     if (!r.ok) throw new Error('YouTube ответил ' + r.status);
@@ -1041,6 +1086,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     if (visDirty || force) files[VFILE] = visitorsFile();
     if (actDirty || force) files[AFILE] = activityFile();
     if (revDirty || force) files[RFILE] = reviewsFile();
+    if (mediaDirty || force) files['telegram-media.json'] = JSON.stringify(tgMedia);
     try {
       if (!cfg.gistId) await ensureGist(files);
       else {
@@ -1067,6 +1113,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       visDirty = false;
       actDirty = false;
       revDirty = false;
+      mediaDirty = false;
       lastSent = Date.now();
       errStreak = 0; nextAllowed = 0;
       emit('gist', { state: 'ok', text: 'обновлено ' + new Date().toLocaleTimeString('ru-RU') + (rate ? ` · запросов осталось ${rate.remaining} из ${rate.limit}` : ''), id: cfg.gistId });
