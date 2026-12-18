@@ -703,44 +703,59 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   // ---------- «Моменты»: клипы MidnightClips из канала Discord ----------
   let clipsTimer = null, clipsNote = '';
   // ID канала: просто число, <#канал> или ссылка discord.com/channels/<сервер>/<канал>[/<сообщение>] — берём именно канал
-  const clipsChannelId = () => {
-    const v = String(cfg.clipsChannel || '').trim();
-    const link = v.match(/channels\/(?:\d{17,20}|@me)\/(\d{17,20})/);
-    const m = link || v.match(/(\d{17,20})/);
-    return m ? m[1] : null;
-  };
-  async function fetchClips() {
-    const id = clipsChannelId();
-    if (!id) { if (act.clips) { act.clips = null; actDirty = true; schedule(); } return; }
-    try {
-      const ch = await client.channels.fetch(id);
-      let msgs = [...(await ch.messages.fetch({ limit: 60 })).values()];
-      const hasFiles = list => list.some(m => m.attachments && (m.attachments.size || m.attachments.length));
-      if (msgs.length && !hasFiles(msgs) && msgs.some(m => m.webhookId)) {
-        // Без «Message Content Intent» Discord отдаёт боту сообщения без файлов. Обход: читать их через сам вебхук
-        // MidnightClips — так файлы видны всегда (нужно право боту «Управлять вебхуками» в этом канале).
-        let viaHook = [];
-        try {
-          const hooks = new Map([...(await ch.fetchWebhooks()).values()].filter(h => h.token).map(h => [h.id, h]));
-          for (const m of msgs.filter(m => m.webhookId && hooks.has(m.webhookId)).slice(0, 30)) {
-            try { viaHook.push(await hooks.get(m.webhookId).fetchMessage(m.id)); } catch (e) {}
-          }
-        } catch (e) {}
-        if (hasFiles(viaHook)) msgs = viaHook;
-        else {
-          if (clipsNote !== 'intent') { clipsNote = 'intent'; log('Моменты: Discord прячет файлы сообщений от бота. Включи «Message Content Intent» на вкладке Bot в Discord Developer Portal или дай боту право «Управлять вебхуками» в канале с клипами'); }
-          return;
+  const chanId = v => { v = String(v || '').trim(); const m = v.match(/channels\/(?:\d{17,20}|@me)\/(\d{17,20})/) || v.match(/(\d{17,20})/); return m ? m[1] : null; };
+  const clipsChannelId = () => chanId(cfg.clipsChannel);               // клипы из обычных игр
+  const clipsShinriId = () => chanId(cfg.clipsShinriChannel);           // отдельный канал с клипами Shinri Trial
+  const clipChannels = () => [...new Set([clipsChannelId(), clipsShinriId()].filter(Boolean))];
+  async function readClipChannel(id) {
+    const ch = await client.channels.fetch(id);
+    let msgs = [...(await ch.messages.fetch({ limit: 60 })).values()];
+    const hasFiles = list => list.some(m => m.attachments && (m.attachments.size || m.attachments.length));
+    if (msgs.length && !hasFiles(msgs) && msgs.some(m => m.webhookId)) {
+      // Без «Message Content Intent» Discord отдаёт боту сообщения без файлов. Обход: читать их через сам вебхук
+      // MidnightClips — так файлы видны всегда (нужно право боту «Управлять вебхуками» в этом канале).
+      let viaHook = [];
+      try {
+        const hooks = new Map([...(await ch.fetchWebhooks()).values()].filter(h => h.token).map(h => [h.id, h]));
+        for (const m of msgs.filter(m => m.webhookId && hooks.has(m.webhookId)).slice(0, 30)) {
+          try { viaHook.push(await hooks.get(m.webhookId).fetchMessage(m.id)); } catch (e) {}
         }
-      }
-      const list = clipsLib.fromMessages(msgs, { matches: (act.shinri && act.shinri.matches) || [], cur: act.shinri && act.shinri.cur, limit: 12 });
-      const was = JSON.stringify((act.clips || []).map(c => [c.id, c.char]));
-      act.clips = list; actDirty = true;
-      if (JSON.stringify(list.map(c => [c.id, c.char])) !== was) log(`Моменты: клипов на сайте — ${list.length}`);
-      clipsNote = ''; saveAct(); schedule();
-    } catch (e) {
-      const note = /Missing Access|Unknown Channel|Missing Permissions/i.test(e.message) ? 'бот не видит канал — добавь ему право «Читать историю сообщений» в этом канале' : e.message;
-      if (note !== clipsNote) { clipsNote = note; log('Моменты:', note); }
+      } catch (e) {}
+      if (hasFiles(viaHook)) msgs = viaHook;
+      else throw new Error('intent');
     }
+    return msgs;
+  }
+  async function fetchClips() {
+    const ids = clipChannels();
+    if (!ids.length) { if (act.clips) { act.clips = null; actDirty = true; schedule(); } return; }
+    const all = [], notes = [];
+    let okAny = false;
+    for (const id of ids) {
+      const shinriCh = id === clipsShinriId() && id !== clipsChannelId();
+      try {
+        const msgs = await readClipChannel(id);
+        all.push(...clipsLib.fromMessages(msgs, { matches: (act.shinri && act.shinri.matches) || [], cur: act.shinri && act.shinri.cur, limit: 12, shinri: shinriCh }));
+        okAny = true;
+      } catch (e) {
+        const what = shinriCh ? 'канал с клипами Shinri' : 'канал с клипами';
+        notes.push(e.message === 'intent'
+          ? `${what}: Discord прячет файлы от бота — включи «Message Content Intent» (вкладка Bot в Developer Portal) или дай боту право «Управлять вебхуками» в канале`
+          : /Missing Access|Unknown Channel|Missing Permissions/i.test(e.message) ? `${what}: бот не видит канал — добавь ему право «Читать историю сообщений»` : `${what}: ${e.message}`);
+      }
+    }
+    const note = notes.join('; ');
+    if (note !== clipsNote) { clipsNote = note; if (note) log('Моменты:', note); }
+    if (!okAny) return;
+    const seen = new Set();
+    const list = all.filter(c => !seen.has(c.id) && seen.add(c.id)).sort((a, b) => (b.time || 0) - (a.time || 0)).slice(0, 18);
+    const was = JSON.stringify((act.clips || []).map(c => [c.id, c.char, c.cat]));
+    act.clips = list; actDirty = true;
+    if (JSON.stringify(list.map(c => [c.id, c.char, c.cat])) !== was) {
+      const sh = list.filter(c => c.cat === 'shinri').length;
+      log(`Моменты: клипов на сайте — ${list.length} (Shinri ${sh}, другие игры ${list.length - sh})`);
+    }
+    saveAct(); schedule();
   }
   let commitsTimer = null, ghLogin = null;
   async function fetchCommits() {
@@ -1522,7 +1537,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   // новый клип в канале MidnightClips — обновить «Моменты» сразу, не дожидаясь проверки раз в 10 минут
   client.on(Events.MessageCreate, m => {
     if (inbox && m.webhookId === inbox.id) { takeInbox(m.id); return; }
-    if (m.channelId === clipsChannelId() && m.webhookId) setTimeout(fetchClips, 5_000);
+    if (m.webhookId && clipChannels().includes(m.channelId)) setTimeout(fetchClips, 5_000);
   });
   client.on(Events.WebhooksUpdate, ch => { if (ch && ch.id === inboxChannelId) setupInbox(); });
   client.on(Events.PresenceUpdate, (_old, p) => { if (p.guild && p.guild.id === guild?.id && IDS.includes(p.userId)) schedule(); });

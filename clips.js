@@ -29,7 +29,8 @@ function shinriAt(t, matches, cur) {
 }
 
 // messages — сообщения канала (discord.js Message или объекты REST), новые первыми
-function fromMessages(messages, { matches = [], cur = null, limit = 12 } = {}) {
+// shinri: true — канал только с клипами Shinri Trial (игра известна заранее)
+function fromMessages(messages, { matches = [], cur = null, limit = 12, shinri = false } = {}) {
   const out = [];
   for (const msg of messages) {
     const atts = msg.attachments && typeof msg.attachments.values === 'function' ? [...msg.attachments.values()] : (msg.attachments || []);
@@ -39,9 +40,10 @@ function fromMessages(messages, { matches = [], cur = null, limit = 12 } = {}) {
       if (!/^video\//.test(type) && !VIDEO.test(name)) continue;
       const posted = msg.createdTimestamp || (msg.timestamp ? Date.parse(msg.timestamp) : null);
       const info = parseName(name, posted);
-      const sh = /shinri|garry'?s\s*mod|gmod/i.test(info.game || '') || !info.game ? shinriAt(info.time, matches, cur) : null;
+      const isSh = shinri || /shinri|garry'?s\s*mod|gmod/i.test(info.game || '');
+      const sh = isSh || !info.game ? shinriAt(info.time, matches, cur) : null;
       out.push({ id: String(a.id), url: a.url, proxy: a.proxyURL || a.proxy_url || null, name, size: a.size || 0,
-        w: a.width || null, h: a.height || null, game: sh ? 'Shinri Trial' : info.game, kind: info.kind, time: info.time || posted, posted,
+        w: a.width || null, h: a.height || null, game: isSh || sh ? 'Shinri Trial' : info.game, cat: isSh || sh ? 'shinri' : 'games', kind: info.kind, time: info.time || posted, posted,
         char: sh && sh.char || null, charId: sh && sh.charId || null, stage: sh && sh.stage || null, round: sh && sh.round || null,
         msg: String(msg.id), channel: String(msg.channelId || msg.channel_id || '') });
       if (out.length >= limit) return out;

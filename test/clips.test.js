@@ -14,3 +14,14 @@ const c = fromMessages(msgs, { matches });
 assert.strictEqual(c.length, 1);
 assert.deepStrictEqual([c[0].game, c[0].char, c[0].charId, c[0].stage, c[0].round], ['Shinri Trial', 'Кокичи Ома', 'character3_2', 'Классный суд', 2]);
 console.log('clips ok');
+
+// отдельный канал Shinri: любой клип оттуда — Shinri Trial
+{
+  const c = require('../clips');
+  const msg = { id: '9', channelId: '2', createdTimestamp: Date.parse('2026-12-17T20:00:00Z'), attachments: [{ id: 'x', url: 'u', name: 'firefox 2026-12-17 23-00-00.mp4', content_type: 'video/mp4' }] };
+  const a = c.fromMessages([msg], { shinri: true })[0];
+  require('assert').deepStrictEqual([a.game, a.cat], ['Shinri Trial', 'shinri']);
+  const b = c.fromMessages([msg], {})[0];
+  require('assert').deepStrictEqual([b.game, b.cat], ['firefox', 'games']);
+  console.log('clips: отдельный канал Shinri ok');
+}
