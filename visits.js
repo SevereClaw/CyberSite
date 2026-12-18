@@ -6,6 +6,8 @@ const { cleanLine } = require('./guard');
 const SRC = {
   tg: { ru: 'Telegram', emo: '✈️', color: 0x29b6f6 },
   ds: { ru: 'Discord', emo: '💬', color: 0x5865f2 },
+  vk: { ru: 'VK', emo: '🅥', color: 0x0077ff },
+  tt: { ru: 'TikTok', emo: '🎵', color: 0xfe2c55 },
   yt: { ru: 'YouTube', emo: '▶️', color: 0xff3d57 },
   steam: { ru: 'Steam', emo: '🎮', color: 0x66c0f4 },
   gh: { ru: 'GitHub', emo: '🐙', color: 0xe6edf3 },
@@ -13,9 +15,9 @@ const SRC = {
   direct: { ru: 'напрямую', emo: '🔗', color: 0x66e0ff },
   other: { ru: 'другой сайт', emo: '🌐', color: 0xa78bfa },
 };
-const SRC_FROM = { tg: 'из Telegram', ds: 'из Discord', yt: 'с YouTube', steam: 'из Steam', gh: 'с GitHub', search: 'из поиска', direct: 'напрямую', other: 'с другого сайта' };
+const SRC_FROM = { tg: 'из Telegram', ds: 'из Discord', vk: 'из VK', tt: 'из TikTok', yt: 'с YouTube', steam: 'из Steam', gh: 'с GitHub', search: 'из поиска', direct: 'напрямую', other: 'с другого сайта' };
 const DEV_OK = ['Android', 'iOS', 'Windows', 'Mac', 'Linux', '?'];
-const BR_OK = ['Chrome', 'Firefox', 'Safari', 'Edge', 'Opera', 'Яндекс', 'Samsung', 'Telegram', 'Discord', 'VK', '?'];
+const BR_OK = ['Chrome', 'Firefox', 'Safari', 'Edge', 'Opera', 'Яндекс', 'Samsung', 'Telegram', 'Discord', 'VK', 'Steam', '?'];
 const SECTIONS = { now: 'Сейчас', moments: 'Моменты', links: 'Связь', qa: 'Вопросы', youtube: 'YouTube', tiktok: 'TikTok',
   telegram: 'Telegram', friends: 'Друзья', guests: 'Гости', changes: 'Изменения', projects: 'Проекты' };
 const WHO = { friend: { ru: 'Друг', emo: '🫂' }, acq: { ru: 'Знакомый', emo: '🤝' }, stranger: { ru: 'Незнакомец', emo: '👤' } };
@@ -32,6 +34,7 @@ function cleanVisit(m) {
     lang: /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(String(m.lang || '')) ? String(m.lang) : '',
     tz: /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/.test(String(m.tz || '')) ? String(m.tz).slice(0, 40) : '',
     ref: /^[a-z0-9.-]{3,80}$/i.test(String(m.ref || '')) ? String(m.ref).toLowerCase() : '',
+    how: ['link', 'ref', 'app'].includes(m.how) ? m.how : '',
     at: SECTIONS[String(m.at || '').replace(/^#/, '')] ? String(m.at).replace(/^#/, '') : '',
     back: !!m.back,
     theme: cleanLine(m.theme, 30),

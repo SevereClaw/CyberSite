@@ -5,11 +5,12 @@
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
-const { Client, GatewayIntentBits, Events, ChannelType, PermissionFlagsBits, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+const { Client, GatewayIntentBits, Events, ChannelType, PermissionFlagsBits, EmbedBuilder, AttachmentBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const { createGuard, cleanLine, cleanText, fingerprint } = require('./guard');
 const shinri = require('./shinri');
 const { createRoblox, isRoblox } = require('./roblox');
-const { createOg } = require('./og');
+const { createOg, renderHtml } = require('./og');
+const visitcard = require('./visitcard');
 const clipsLib = require('./clips');
 const extras = require('./extras');
 const visits = require('./visits');
@@ -1188,16 +1189,36 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   const SRC_RU = visits.SRC_FROM;
   // Карточки заходов: по vid гостя — сообщение в Discord, чтобы дописать в него, что он делал и кто он.
   const visitCards = new Map();
-  function rememberCard(vid, msg, embed) {
+  // Карточка гостя — картинкой. Рисуем по очереди (одно скрытое окно за раз); не вышло — обычная текстовая карточка.
+  let drawQ = Promise.resolve(), drawNote = '';
+  function drawCard(st) {
+    const job = drawQ.then(() => renderHtml(visitcard.cardHtml(st), 1000, 'auto')).then(img => img.toPNG());
+    drawQ = job.catch(() => {});
+    return job;
+  }
+  async function cardPayload(st, embed, edit) {
+    if (cfg.visitImage !== false) {
+      try {
+        const png = await drawCard(st);
+        const name = `guest-${Date.now()}.png`;
+        const e = { color: embed.color, title: embed.title, image: { url: 'attachment://' + name }, footer: embed.footer, timestamp: embed.timestamp };
+        return Object.assign({ embeds: [new EmbedBuilder(e)], files: [new AttachmentBuilder(png, { name })] }, edit ? { attachments: [] } : {});
+      } catch (e) { if (e.message !== drawNote) { drawNote = e.message; log('Карточка гостя картинкой не нарисовалась, шлю текстом:', e.message); } }
+    }
+    return Object.assign({ embeds: [new EmbedBuilder(embed)] }, edit ? { attachments: [], files: [] } : {});
+  }
+  function rememberCard(vid, msg, embed, st) {
     if (!vid || !msg) return;
-    visitCards.set(vid, { msg, embed, at: Date.now(), edits: 0 });
+    visitCards.set(vid, { msg, embed, st, at: Date.now(), edits: 0 });
     for (const [k, c] of visitCards) if (Date.now() - c.at > 6 * 3600_000) visitCards.delete(k);
   }
-  async function editCard(vid, fn) {
+  // fn меняет текстовую карточку, patch — данные картинки (leave / who)
+  async function editCard(vid, fn, patch) {
     const c = vid && visitCards.get(vid);
     if (!c || c.edits >= 8) return false;
     c.embed = fn(c.embed); c.edits++;
-    try { await c.msg.edit({ embeds: [new EmbedBuilder(c.embed)] }); return true; } catch (e) { return false; }
+    if (c.st) Object.assign(c.st, patch);
+    try { await c.msg.edit(await cardPayload(c.st || {}, c.embed, true)); return true; } catch (e) { return false; }
   }
   async function onVisit(m) {
     if (!guard.freshVisit(m.vid) || !guard.allow('visit')) return;
@@ -1219,9 +1240,11 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       if (keys.length > 3000) keys.sort((a, b) => vis.seen[a].last - vis.seen[b].last).slice(0, keys.length - 3000).forEach(k => delete vis.seen[k]);
     }
     saveVis();
-    const embed = visits.visitEmbed(v, { today: vis.days[d], total: vis.total }, prev);
-    const msg = await say({ embeds: [new EmbedBuilder(embed)] });
-    rememberCard(m.vid, msg, embed);
+    const stats = { today: vis.days[d], total: vis.total }, now = Date.now();
+    const embed = visits.visitEmbed(v, stats, prev, now);
+    const st = { v, stats, prev, now };
+    const msg = await say(await cardPayload(st, embed));
+    rememberCard(m.vid, msg, embed, st);
     const short = `${SRC_RU[v.src]} · ${[v.dev, v.br].filter(x => x && x !== '?').join(' ') || '?'}${prev && prev.n > 1 ? ` · ${prev.n}-й раз` : ''}`;
     log('Гость ' + short);
     emit('visit', { text: 'Зашли ' + short, time: Date.now() });
@@ -1231,7 +1254,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     if (!m.vid || !guard.allow('leave')) return;
     const l = visits.cleanLeave(m);
     if (l.dur < 1000) return;
-    const ok = await editCard(m.vid, e => visits.withLeave(e, l));
+    const ok = await editCard(m.vid, e => visits.withLeave(e, l), { leave: l });
     if (ok) log(`Гость пробыл ${visits.fmtDur(l.dur)}${l.secs.length ? ', смотрел: ' + l.secs.map(k => visits.SECTIONS[k]).join(', ') : ''}`);
   }
 
@@ -1248,7 +1271,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     vis.who[m.a] = (vis.who[m.a] || 0) + 1;
     saveVis();
     // ответ на опрос — прямо в карточку захода; если карточки нет (бот перезапускался) — отдельной
-    if (!(await editCard(m.vid, e => visits.withWho(e, m.a)))) {
+    if (!(await editCard(m.vid, e => visits.withWho(e, m.a), { who: m.a }))) {
       const v = visits.cleanVisit(m);
       say({ embeds: [new EmbedBuilder({ color: 0x66e0ff, title: `${WHO_EMO[m.a]} Гость ответил, кто он тебе: ${WHO_RU[m.a]}`,
         description: `${visits.SRC[v.src].emo} ${SRC_RU[v.src]}${v.dev !== '?' ? ' · ' + v.dev : ''}`, timestamp: new Date().toISOString() })] });

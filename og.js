@@ -92,20 +92,24 @@ html,body{width:1200px;height:630px;overflow:hidden;background:#05070d;color:#e8
 </body></html>`;
 }
 
-// Рисует картинку скрытым окном Electron. Ждёт загрузки картинок и шрифтов (не дольше 8 с).
-async function render(sc) {
+// Рисует HTML скрытым окном Electron. Ждёт загрузки картинок и шрифтов (не дольше 8 с).
+// height: 'auto' — высота по содержимому (не больше maxH). Возвращает nativeImage.
+async function renderHtml(doc, width, height, maxH = 1600) {
   const { BrowserWindow } = require('electron');
-  const w = new BrowserWindow({ width: 1200, height: 630, show: false, frame: false, useContentSize: true,
+  const h0 = height === 'auto' ? maxH : height;
+  const w = new BrowserWindow({ width, height: h0, show: false, frame: false, useContentSize: true,
     webPreferences: { offscreen: true, javascript: true, sandbox: true, contextIsolation: true } });
   try {
-    await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html(sc)));
-    await w.webContents.executeJavaScript(`Promise.race([
+    await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(doc));
+    const h = await w.webContents.executeJavaScript(`Promise.race([
       Promise.all([document.fonts.ready, ...[...document.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }))]),
-      new Promise(r => setTimeout(r, 8000))]).then(() => new Promise(r => setTimeout(r, 300)))`);
-    const img = await w.webContents.capturePage({ x: 0, y: 0, width: 1200, height: 630 });
-    return img.resize({ width: 1200, height: 630 }).toJPEG(86);
+      new Promise(r => setTimeout(r, 8000))]).then(() => new Promise(r => setTimeout(r, 300))).then(() => Math.ceil(document.body.getBoundingClientRect().height))`);
+    const hh = height === 'auto' ? Math.max(100, Math.min(maxH, h || h0)) : height;
+    const img = await w.webContents.capturePage({ x: 0, y: 0, width, height: hh });
+    return img.resize({ width, height: hh });
   } finally { w.destroy(); }
 }
+async function render(sc) { return (await renderHtml(html(sc), 1200, 630)).toJPEG(86); }
 
 // Кладёт og.jpg в репозиторий сайта. gh(method, url, body) — запросы к API GitHub с токеном бота.
 async function upload(gh, repo, buf, note) {
@@ -137,4 +141,4 @@ function createOg({ cfg, gh, log, shinri, store = {}, save = () => {} }) {
   return { tick };
 }
 
-module.exports = { createOg, scene, html };
+module.exports = { createOg, scene, html, renderHtml };

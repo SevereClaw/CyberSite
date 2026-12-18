@@ -34,6 +34,7 @@ jobs:
           node --check clips.js
           node --check extras.js
           node --check visits.js
+          node --check visitcard.js
           node test/guard.test.js
           node test/shinri.test.js
           node test/roblox.test.js
@@ -41,6 +42,7 @@ jobs:
           node test/clips.test.js
           node test/extras.test.js
           node test/visits.test.js
+          node test/visitcard.test.js
       - name: Сборка установщика
         env:
           GH_TOKEN: ${{ github.token }}
