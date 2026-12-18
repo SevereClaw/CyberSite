@@ -365,9 +365,12 @@ function matesOf(items, me) {
   }
   return Object.values(by).filter(v => v.n >= 2).sort((a, b) => b.n - a.n || b.last - a.last).slice(0, 12);
 }
+// Смерть от падения в «Домашние» не считаем: хроника Shinri Reviews приписывает её убийцей тому, кто был рядом,
+// и это часто неправда.
+const isFall = k => /паден|fall/i.test(String(k && k.weapon || ''));
 function killsSummary(cache) {
   const by = {}; let total = 0;
-  const games = Object.values(cache.done || {});
+  const games = Object.values(cache.done || {}).map(g => Object.assign({}, g, { kills: (g.kills || []).filter(k => !isFall(k)) }));
   for (const g of games) for (const k of g.kills) {
     total++;
     const key = k.id ? 'id' + k.id : 'n' + k.nick;
@@ -413,4 +416,4 @@ async function fetchProfile(uid, { fetch: f = fetch, base = REVIEWS_BASE } = {})
   };
 }
 
-module.exports = { SHINRI_APP, CHAR_IDS, idOf, isChar, hubKey, isShinri, parse, createTracker, fetchProfile, fetchServers, fetchKills, killsSummary, trialOf, matesOf };
+module.exports = { isFall, SHINRI_APP, CHAR_IDS, idOf, isChar, hubKey, isShinri, parse, createTracker, fetchProfile, fetchServers, fetchKills, killsSummary, trialOf, matesOf };

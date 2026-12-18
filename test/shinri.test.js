@@ -181,3 +181,16 @@ console.log('ok: ник игрока не считается персонаже�
   assert.deepStrictEqual(matesOf(items, '6166').map(v => [v.id, v.n, v.nick]), [[5, 3, 'a3'], [8, 2, 'c']]);
   console.log('ok: суды и соигроки');
 }
+
+// убийства от падения не считаются
+{
+  const sh = require('../shinri'), assert = require('assert');
+  const cache = { done: {
+    a: { at: 1, char: 'Гандам Танака', kills: [{ id: 1, nick: 'Мирия', weapon: 'падение' }, { id: 2, nick: 'danger', weapon: 'Молоток' }] },
+    b: { at: 2, char: 'Бьякуя', kills: [{ id: 1, nick: 'Мирия', weapon: 'fall' }] } } };
+  const s = sh.killsSummary(cache);
+  assert.strictEqual(s.total, 1);
+  assert.deepStrictEqual(s.list.map(v => v.nick), ['danger']);
+  assert.strictEqual(s.withKills, 1);
+  console.log('shinri: падение не считается ok');
+}
