@@ -32,11 +32,15 @@ jobs:
           node --check roblox.js
           node --check og.js
           node --check clips.js
+          node --check extras.js
+          node --check visits.js
           node test/guard.test.js
           node test/shinri.test.js
           node test/roblox.test.js
           node test/og.test.js
           node test/clips.test.js
+          node test/extras.test.js
+          node test/visits.test.js
       - name: Сборка установщика
         env:
           GH_TOKEN: ${{ github.token }}
