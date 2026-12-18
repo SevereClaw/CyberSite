@@ -179,6 +179,9 @@ console.log('ok: ник игрока не считается персонаже�
                  { startedAt: 2, players: [{ playerId: 6166 }, { playerId: 5, nick: 'a2', character: 'Y' }, { playerId: 8, nick: 'c', declined: true }] },
                  { startedAt: 3, players: [{ playerId: 5, nick: 'a3' }, { playerId: 8, nick: 'c' }, { playerId: 8, nick: 'c' }] }];
   assert.deepStrictEqual(matesOf(items, '6166').map(v => [v.id, v.n, v.nick]), [[5, 3, 'a3'], [8, 2, 'c']]);
+  // в последнем матче персонаж не известен — остаётся последний известный, а не пустота
+  assert.deepStrictEqual(matesOf(items, '6166').map(v => [v.id, v.char]), [[5, 'Y'], [8, null]]);
+  assert.ok(!('charAt' in matesOf(items, '6166')[0]));
   console.log('ok: суды и соигроки');
 }
 

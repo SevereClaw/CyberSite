@@ -359,11 +359,14 @@ function matesOf(items, me) {
   for (const m of items) for (const p of (m.players || [])) {
     if (!p || !p.playerId || String(p.playerId) === me || p.declined) continue;
     const at = m.startedAt || m.foundAt || 0;
-    const v = by[p.playerId] = by[p.playerId] || { id: p.playerId, nick: p.nick || '?', n: 0, last: 0, char: null, charId: null };
+    const v = by[p.playerId] = by[p.playerId] || { id: p.playerId, nick: p.nick || '?', n: 0, last: 0, char: null, charId: null, charAt: -1 };
     v.n++;
-    if (at >= v.last) Object.assign(v, { last: at, nick: p.nick || v.nick, char: p.character || null, charId: p.characterId || null });
+    if (at >= v.last) Object.assign(v, { last: at, nick: p.nick || v.nick });
+    // персонаж — из последнего матча, где он известен: в матче без персонажа картинка не пропадает
+    if ((p.character || p.characterId) && at >= v.charAt) Object.assign(v, { char: p.character || null, charId: p.characterId || null, charAt: at });
   }
-  return Object.values(by).filter(v => v.n >= 2).sort((a, b) => b.n - a.n || b.last - a.last).slice(0, 12);
+  return Object.values(by).filter(v => v.n >= 2).sort((a, b) => b.n - a.n || b.last - a.last).slice(0, 12)
+    .map(({ charAt, ...v }) => v);
 }
 // Смерть от падения в «Домашние» не считаем: хроника Shinri Reviews приписывает её убийцей тому, кто был рядом,
 // и это часто неправда.
