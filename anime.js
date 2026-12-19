@@ -2,7 +2,9 @@
 // В настройках: ник Shikimori, ссылка на профиль, или «anilist:ник» / ссылка anilist.co/user/ник.
 'use strict';
 
-const SHIKI = 'https://shikimori.one';
+// Shikimori переезжал (shikimori.one → shikimori.io): адрес берём из ссылки в настройках, иначе — по порядку отсюда
+const SHIKI_HOSTS = ['https://shikimori.io', 'https://shikimori.one'];
+let SHIKI = SHIKI_HOSTS[0];
 const UA = 'CyberSite (severeclaw.github.io)';
 
 // строка из настроек → { src, user }
@@ -11,7 +13,8 @@ function parseSource(v) {
   if (!s || /^off$/i.test(s)) return null;
   let m;
   if ((m = s.match(/anilist\.co\/user\/([^/?#\s]+)/i)) || (m = s.match(/^anilist\s*:\s*(\S+)$/i))) return { src: 'anilist', user: decodeURIComponent(m[1]) };
-  if ((m = s.match(/shiki(?:mori)?\.[a-z]+\/([^/?#\s]+)/i)) || (m = s.match(/^shiki(?:mori)?\s*:\s*(\S+)$/i))) return { src: 'shikimori', user: decodeURIComponent(m[1]) };
+  if ((m = s.match(/(?:https?:\/\/)?((?:www\.)?shiki(?:mori)?\.[a-z]+)\/([^/?#\s]+)/i))) return { src: 'shikimori', user: decodeURIComponent(m[2]), host: 'https://' + m[1].toLowerCase().replace(/^www\./, '') };
+  if ((m = s.match(/^shiki(?:mori)?\s*:\s*(\S+)$/i))) return { src: 'shikimori', user: decodeURIComponent(m[1]) };
   return { src: 'shikimori', user: s.replace(/^@/, '') };
 }
 
@@ -90,9 +93,17 @@ async function fetchList(source, fetchFn = fetch) {
     return Object.assign(summarize(alEntries(await r.json())), { url, doneUrl: url + '/Completed', profile: 'https://anilist.co/user/' + encodeURIComponent(source.user) });
   }
   const H = Object.assign({ headers: { 'User-Agent': UA, Accept: 'application/json' } }, T);
-  const u = await fetchFn(`${SHIKI}/api/users/${encodeURIComponent(source.user)}?is_nickname=1`, H);
-  if (!u.ok) throw new Error('Shikimori ответил ' + u.status + (u.status === 404 ? ' — нет такого ника' : ''));
-  const user = await u.json();
+  // адрес из ссылки — первым, потом известные; 404 «нет ника» — окончательный ответ, сеть/5xx — пробуем следующий
+  let user = null, why = '';
+  for (const host of [...new Set([source.host, ...SHIKI_HOSTS].filter(Boolean))]) {
+    try {
+      const u = await fetchFn(`${host}/api/users/${encodeURIComponent(source.user)}?is_nickname=1`, H);
+      if (u.ok) { const j = await u.json(); if (j && j.id) { user = j; SHIKI = host; break; } }
+      if (u.status === 404) throw Object.assign(new Error(`Shikimori (${host}): нет такого ника — «${source.user}»`), { final: true });
+      why = `${host} ответил ${u.status}`;
+    } catch (e) { if (e.final) throw e; why = `${host}: ${e.message}`; }
+  }
+  if (!user) throw new Error('Shikimori не ответил — ' + why);
   // весь список разом (все статусы) — из него и «Смотрю», и «Просмотрено», и статистика
   const r = await fetchFn(`${SHIKI}/api/users/${user.id}/anime_rates?limit=5000`, H);
   if (!r.ok) throw new Error('Shikimori ответил ' + r.status + ' на список');
