@@ -494,6 +494,29 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     mediaDirty = true; actDirty = true; schedule();
     log(`Telegram: сохранил копии фото (${Object.keys(tgMedia.m).length} шт.) — на сайте они не протухнут`);
   }
+  // Музыка из канала: Telegram не отдаёт аудиофайлы сайтам, поэтому ищем этот трек на YouTube —
+  // сайт играет его целиком встроенным плеером YouTube. Найденное помним (act.tgYt), за проход ищем не больше 3 треков.
+  async function tgFindYouTube(chans) {
+    act.tgYt = act.tgYt || {};
+    let left = 3, dirty = false;
+    for (const c of chans) for (const p of c.posts || []) {
+      if (!p.audio) continue;
+      const key = (p.audio.artist + ' — ' + p.audio.title).toLowerCase();
+      if (!(key in act.tgYt) && left > 0) {
+        left--;
+        try {
+          const q = `${p.audio.artist.split(/,|&/)[0].trim()} ${p.audio.title}`.trim();
+          const html = await ytGet(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&sp=EgIQAQ%253D%253D`);
+          const v = videosFromPage(html)[0];
+          act.tgYt[key] = v ? v.id : '';
+          dirty = true;
+          log(v ? `Telegram: трек «${p.audio.title}» — нашёл на YouTube (${v.title})` : `Telegram: трек «${p.audio.title}» на YouTube не нашёл`);
+        } catch (e) { log(`Telegram: поиск трека «${p.audio.title}» на YouTube —`, e.message); }
+      }
+      if (act.tgYt[key]) p.audio.yt = act.tgYt[key];
+    }
+    if (dirty) saveAct();
+  }
   async function fetchTelegram() {
     const list = tgChannels();
     if (!list.length) { if (act.telegram) { act.telegram = null; actDirty = true; schedule(); } return; }
@@ -522,16 +545,19 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
           photos = [...new Set(photos)].slice(0, 4);
           const date = Date.parse((b.match(/<time datetime="([^"]+)"/) || [])[1]) || null;
           const views = (b.match(/<span class="tgme_widget_message_views">([^<]+)/) || [])[1] || null;
-          let text = unhtml(textHtml);
+          let text = unhtml(textHtml), audio = null;
+          // музыкальный файл: значок «audio» у документа (у голосовых — tgme_widget_message_audio)
+          const isAudio = /tgme_widget_message_document_icon[^"]*\baudio\b/.test(b) || b.includes('tgme_widget_message_audio');
           if (!text){                                             // музыка/файл или ссылка без подписи
             const doc = unhtml((b.match(/<div class="tgme_widget_message_document_title[^"]*"[^>]*>([\s\S]*?)<\/div>/) || [])[1]);
             const extra = unhtml((b.match(/<div class="tgme_widget_message_document_extra[^"]*"[^>]*>([\s\S]*?)<\/div>/) || [])[1]);
             const lpt = unhtml((b.match(/<div class="link_preview_title"[^>]*>([\s\S]*?)<\/div>/) || [])[1]);
-            if (doc) text = (b.includes('tgme_widget_message_audio') ? '♪ ' : '') + doc + (extra ? ' — ' + extra : '');
+            if (doc) text = (isAudio ? '♪ ' : '') + doc + (extra ? ' — ' + extra : '');
+            if (doc && isAudio) audio = { title: doc, artist: extra || '' };
             else if (lpt) text = lpt;
           }
           if (text.length > 420) text = text.slice(0, 400).replace(/\s+\S*$/, '') + '…';
-          return { id, text, photo: photos[0] || null, photos, date, views, url: id ? `https://t.me/${id}` : `https://t.me/${c}` };
+          return { id, text, photo: photos[0] || null, photos, date, views, url: id ? `https://t.me/${id}` : `https://t.me/${c}`, ...(audio ? { audio } : {}) };
         }).filter(p => p.id && (p.text || p.photos.length));
         if (!posts.length) continue;
         // последние посты канала, новые сверху; post — самый новый (для старой версии сайта)
@@ -540,6 +566,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       } catch (e) { log(`Telegram @${c}: не получилось —`, e.message); }
     }
     if (!out.length) return;
+    await tgFindYouTube(out);
     out.sort((a, b) => (b.post.date || 0) - (a.post.date || 0));
     const was = JSON.stringify(act.telegram);
     act.telegram = out;
