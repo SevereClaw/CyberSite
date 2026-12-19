@@ -455,15 +455,19 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   }
   // Фото постов Telegram лежат на CDN по временным ссылкам — через несколько дней они дают 404.
   // Поэтому бот сам скачивает их, ужимает (до 560 px, JPEG) и кладёт копии в telegram-media.json.
-  let tgMedia = { v: '', m: {} }, mediaDirty = false;
+  let tgMedia = { v: '', m: {} }, mediaDirty = false, mirrorWhy = '';
   try { tgMedia = Object.assign(tgMedia, JSON.parse(fs.readFileSync(path.join(dataDir, 'telegram-media.json'), 'utf8'))); } catch (e) {}
   async function shrinkImage(url, width) {
-    let ni = null; try { ni = require('electron').nativeImage; } catch (e) { return null; }
-    if (!ni) return null;
+    let ni = null; try { ni = require('electron').nativeImage; } catch (e) {}
     const r = await xfetch(url, { signal: AbortSignal.timeout(20_000), headers: { 'User-Agent': 'Mozilla/5.0' } });
-    if (!r.ok) return null;
-    let img = ni.createFromBuffer(Buffer.from(await r.arrayBuffer()));
-    if (img.isEmpty()) return null;
+    if (!r.ok) throw new Error('CDN ответил ' + r.status);
+    const buf = Buffer.from(await r.arrayBuffer());
+    // без Electron (или если картинку он не разобрал) — кладём как есть, если она небольшая
+    const raw = () => { if (buf.length > 400_000) throw new Error(`не смог ужать картинку (${Math.round(buf.length / 1024)} КБ)`);
+      return `data:${(r.headers.get('content-type') || 'image/jpeg').split(';')[0]};base64,` + buf.toString('base64'); };
+    if (!ni) return raw();
+    let img = ni.createFromBuffer(buf);
+    if (img.isEmpty()) return raw();
     const sz = img.getSize();
     if (sz.width > width) img = img.resize({ width, quality: 'good' });
     return 'data:image/jpeg;base64,' + img.toJPEG(72).toString('base64');
@@ -474,12 +478,16 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       if (c.avatar) want['avatar:' + c.channel] = [c.avatar, 96];
       for (const p of c.posts || []) (p.photos || []).slice(0, 4).forEach((u, i) => { want[`${p.id}#${i}`] = [u, 560]; });
     }
-    let changed = false;
+    let changed = false, fail = 0, why = '';
     for (const k of Object.keys(tgMedia.m)) if (!want[k]) { delete tgMedia.m[k]; changed = true; }
     for (const [k, [u, w]] of Object.entries(want)) {
       if (tgMedia.m[k] && !k.startsWith('avatar:')) continue;            // фото поста не меняется; аватарку обновляем
-      try { const d = await shrinkImage(u, w); if (d && d !== tgMedia.m[k]) { tgMedia.m[k] = d; changed = true; } } catch (e) {}
+      try { const d = await shrinkImage(u, w); if (d && d !== tgMedia.m[k]) { tgMedia.m[k] = d; changed = true; } }
+      catch (e) { fail++; why = e.message; }
     }
+    // раньше ошибки глотались молча — и на сайте были заглушки без объяснений
+    if (fail && why !== mirrorWhy) log(`Telegram: не скачал ${fail} фото для копий — ${why}`);
+    mirrorWhy = fail ? why : '';
     if (!changed) return;
     tgMedia.v = Date.now().toString(36);
     try { fs.writeFileSync(path.join(dataDir, 'telegram-media.json'), JSON.stringify(tgMedia)); } catch (e) {}
@@ -1194,8 +1202,16 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     if (actDirty || force) files[AFILE] = activityFile();
     if (revDirty || force) files[RFILE] = reviewsFile();
     if (mediaDirty || force) files['telegram-media.json'] = JSON.stringify(tgMedia);
+    // в новый gist (первый или взамен заблокированного) — все файлы: иначе копии фото Telegram и отзывы
+    // пропадали, пока не поменяются сами, а сайт по tgMediaV искал telegram-media.json и не находил
+    const full = () => {
+      files[VFILE] = files[VFILE] || visitorsFile();
+      files[AFILE] = files[AFILE] || activityFile();
+      files[RFILE] = files[RFILE] || reviewsFile();
+      if (tgMedia.v && !files['telegram-media.json']) files['telegram-media.json'] = JSON.stringify(tgMedia);
+    };
     try {
-      if (!cfg.gistId) await ensureGist(files);
+      if (!cfg.gistId){ full(); await ensureGist(files); }
       else {
         for (let attempt = 0; ; attempt++) {
           try {
@@ -1207,8 +1223,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
             if (attempt < 2) { await new Promise(r => setTimeout(r, 4000 * (attempt + 1))); continue; }
             if (++conflicts >= 3) {
               conflicts = 0;
-              files[VFILE] = files[VFILE] || visitorsFile();
-              files[AFILE] = files[AFILE] || activityFile();
+              full();
               await rotateGist(files);
               break;
             }
