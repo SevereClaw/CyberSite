@@ -417,13 +417,40 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).trim();
   // Запросы к t.me / YouTube: сначала обычный fetch, а если сеть «не пускает» (VPN не в режиме TUN —
   // Node идёт мимо прокси), повторяем через сетевой стек Electron: он, как Chrome, ходит через системный прокси.
+  // Третья попытка — прямо через локальный порт VPN (NekoBox слушает 127.0.0.1:2080, даже когда системный прокси
+  // выключен и TUN не включён). Адрес можно задать в config.json: "proxy": "socks5://127.0.0.1:2080". DNS — на стороне VPN.
   let elNet = null; try { elNet = require('electron').net; } catch (e) {}
-  async function xfetch(url, opts = {}) {
-    try { return await fetch(url, opts); }
+  let vpnSes = null, vpnRule = '', portSeen = { at: 0, ok: false };
+  const proxyRule = () => String(cfg.proxy || 'socks5://127.0.0.1:2080').trim();
+  function portOpen(rule) {
+    if (Date.now() - portSeen.at < 60_000 && portSeen.rule === rule) return Promise.resolve(portSeen.ok);
+    const m = rule.match(/^(?:socks5?|https?):\/\/([^:/]+):(\d{2,5})$/i);
+    if (!m) return Promise.resolve(false);
+    return new Promise(res => {
+      const sock = require('net').connect({ host: m[1], port: +m[2] });
+      const done = ok => { sock.destroy(); portSeen = { at: Date.now(), ok, rule }; res(ok); };
+      sock.setTimeout(500, () => done(false)); sock.once('connect', () => done(true)); sock.once('error', () => done(false));
+    });
+  }
+  async function viaVpnPort(url, opts) {
+    const rule = proxyRule();
+    if (!(await portOpen(rule))) throw new Error(`VPN не слушает ${rule.replace(/^\w+:\/\//, '')}`);
+    const { session } = require('electron');
+    if (!vpnSes) vpnSes = session.fromPartition('cybersite-vpn');
+    if (vpnRule !== rule) { await vpnSes.setProxy({ proxyRules: rule }); vpnRule = rule; }
+    return vpnSes.fetch(url, opts);
+  }
+  // у каждой попытки свои 20 с: общий таймаут съедала первая, и следующие сразу отменялись
+  async function xfetch(url, { signal, ...base } = {}) {
+    const opts = () => Object.assign({}, base, { signal: AbortSignal.timeout(20_000) });
+    try { return await fetch(url, opts()); }
     catch (e) {
       if (!elNet || !elNet.fetch) throw e;
-      try { return await elNet.fetch(url, Object.assign({}, opts, { signal: opts.signal || AbortSignal.timeout(20_000) })); }
-      catch (e2) { throw new Error(`${e.message}; через системный прокси тоже — ${e2.message}`); }
+      try { return await elNet.fetch(url, opts()); }
+      catch (e2) {
+        try { return await viaVpnPort(url, opts()); }
+        catch (e3) { throw new Error(`${e.message}; через системный прокси тоже — ${e2.message}; через порт VPN — ${e3.message}`); }
+      }
     }
   }
   // Фото постов Telegram лежат на CDN по временным ссылкам — через несколько дней они дают 404.
