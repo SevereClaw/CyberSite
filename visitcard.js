@@ -56,6 +56,11 @@ function cardHtml(st) {
   const geoRow = g ? `<div class="geo">${g.cc ? `<span class="fl"><img src="https://flagcdn.com/w80/${esc(g.cc.toLowerCase())}.png" onerror="this.remove()"><em>${esc(g.cc)}</em></span>` : ''}
     <div><small>Откуда</small><b>${esc(V.placeLine(g) || 'не понял')}</b>${g.region ? `<i>${esc(g.region)}</i>` : ''}</div>
     ${g.vpn ? '<span class="vpn">похоже на VPN — место может быть не настоящим</span>' : ''}</div>` : '';
+  const AI = { discord: ['ds', '#5865f2'], telegram: ['tg', '#29b6f6'], steam: ['steam', '#66c0f4'] };
+  const accList = Object.keys(AI).filter(k => st.acc && st.acc[k]);
+  const accRow = accList.length ? `<div class="acc"><small>Аккаунты — сам отметился на сайте</small><div class="al">${accList.map(k => { const a = st.acc[k];
+    return `<div class="ai" style="--c:${AI[k][1]}"><span class="av">${a.avatar ? `<img src="${esc(a.avatar)}" onerror="this.remove()">` : ''}<i>${ICON[AI[k][0]]}</i></span>
+      <div><b>${esc(a.name || '—')}</b><em>${esc(V.ACC[k].ru)}${a.handle && a.handle !== a.name ? ' · ' + esc(a.handle) : ''}</em></div></div>`; }).join('')}</div></div>` : '';
   const whoTag = who && V.WHO[who] ? `<div class="who ${esc(who)}">${V.WHO[who].emo} <span>Кто он мне:</span> <b>${esc(V.WHO[who].ru)}</b></div>` : '';
   const stay = leave ? `<div class="stay">
     <div class="tm"><small>На сайте</small><b>${esc(V.fmtDur(leave.dur))}</b>${leave.depth ? `<i>долистал до ${esc(leave.depth)}%</i>` : ''}</div>
@@ -92,6 +97,16 @@ code{font:500 19px Consolas,monospace;color:#fff;background:#ffffff14;padding:1p
 .fl img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .fl em{font:600 22px Oswald,sans-serif;font-style:normal;color:#a3b1c6}
 .vpn{margin-left:auto;max-width:260px;padding:6px 12px;font-size:16px;line-height:1.3;color:#ffd36b;border:1px solid #ffd36b66;background:#ffd36b14}
+.acc{margin-top:14px;padding:14px 18px;background:#0a1430;border-left:4px solid #f2fbff}
+.acc small{display:block;font-size:14px;letter-spacing:.16em;text-transform:uppercase;color:#6f7e96;margin-bottom:10px}
+.al{display:flex;flex-wrap:wrap;gap:14px 28px}
+.ai{display:flex;align-items:center;gap:12px;min-width:0}
+.av{position:relative;width:54px;height:54px;flex:none;border-radius:50%;background:var(--c);box-shadow:0 0 0 3px var(--c)}
+.av img{width:100%;height:100%;border-radius:50%;object-fit:cover;display:block}
+.av i{position:absolute;right:-6px;bottom:-6px;width:26px;height:26px;border-radius:50%;background:var(--c);display:grid;place-items:center;box-shadow:0 0 0 3px #0a1430}
+.av i svg{width:15px;height:15px;fill:#fff}
+.ai b{display:block;font:600 26px/1.15 Oswald,sans-serif;max-width:330px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ai em{display:block;font-style:normal;font-size:16px;color:#a3b1c6}
 .who{display:inline-flex;align-items:center;gap:8px;margin-top:22px;padding:8px 16px;border-left:4px solid #66e0ff;background:#66e0ff14;font-size:20px}
 .who span{color:#a3b1c6}.who.friend{border-color:#ff6bcb;background:#ff6bcb14}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;margin-top:26px;background:#ffffff10;border:2px solid #ffffff10}
@@ -115,7 +130,7 @@ li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}li:before{content:"
   <div class="st"><b>${leave ? 'ушёл' : '● сейчас на сайте'}</b>${esc(fmtTime(now))}</div></div>
 <div class="hero"><div class="ic">${ICON[v.src] || ICON.other}</div>
   <div><small>${v.src === 'direct' ? 'зашёл' : 'пришёл'}</small><h1>${esc(v.src === 'direct' ? 'напрямую' : v.src === 'other' && v.ref ? v.ref : s.ru)}</h1><p>${howLine(v)}</p></div></div>
-${geoRow}${whoTag}<div class="grid">${tiles.join('')}</div>${stay}
+${geoRow}${accRow}${whoTag}<div class="grid">${tiles.join('')}</div>${stay}
 <div class="ft"><b>SEVERECLAW · ГОСТИ</b><span>severeclaw.github.io</span></div>
 </div></body></html>`;
 }

@@ -60,3 +60,30 @@ const now = Date.UTC(2026, 11, 18, 17, 45);
   assert.ok(!/class="geo"/.test(cardHtml({ v: V.cleanVisit({ src: 'direct' }), stats: { today: 1, total: 1 }, prev: null, now })), 'нет места — нет строки');
   console.log('visitcard: откуда ok');
 }
+
+// аккаунты: Steam OpenID (форма и сайт), профиль, поле и блок на картинке
+{
+  const oid = { 'openid.ns': 'http://specs.openid.net/auth/2.0', 'openid.mode': 'id_res', 'openid.op_endpoint': 'https://steamcommunity.com/openid/login',
+    'openid.claimed_id': 'https://steamcommunity.com/openid/id/76561198000000000', 'openid.identity': 'https://steamcommunity.com/openid/id/76561198000000000',
+    'openid.return_to': 'https://severeclaw.github.io/?steam=in', 'openid.response_nonce': '2026-12-19T10:00:00Zabc', 'openid.assoc_handle': '1234567890',
+    'openid.signed': 'signed,op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle', 'openid.sig': 'xyz=' };
+  const SITE = 'https://severeclaw.github.io/';
+  const r = V.steamOpenid(oid, SITE);
+  assert.strictEqual(r.steamid, '76561198000000000');
+  assert.match(r.body, /openid\.mode=check_authentication/);
+  assert.strictEqual(V.steamOpenid(Object.assign({}, oid, { 'openid.return_to': 'https://evil.example/' }), SITE), null, 'вход не на наш сайт');
+  assert.strictEqual(V.steamOpenid(Object.assign({}, oid, { 'openid.op_endpoint': 'https://evil.example/openid' }), SITE), null);
+  assert.strictEqual(V.steamOpenid(Object.assign({}, oid, { 'openid.claimed_id': 'https://steamcommunity.com/openid/id/1' }), SITE), null);
+  const p = V.steamXml('<profile><steamID><![CDATA[Вася <3]]></steamID><avatarMedium><![CDATA[https://avatars.steamstatic.com/a_medium.jpg]]></avatarMedium><customURL><![CDATA[vasya]]></customURL></profile>');
+  assert.deepStrictEqual(p, { name: 'Вася <3', avatar: 'https://avatars.steamstatic.com/a_medium.jpg', custom: 'vasya' });
+  assert.strictEqual(V.steamXml('<avatarMedium>javascript:alert(1)</avatarMedium>').avatar, null);
+  const acc = { steam: { name: 'Вася <3', handle: 'vasya', url: 'https://steamcommunity.com/id/vasya' }, telegram: { name: 'Вася', handle: '@vasya' } };
+  const e = V.withAcc(V.visitEmbed(V.cleanVisit({ src: 'tg' }), { today: 1, total: 1 }, null, now), acc);
+  assert.strictEqual(e.fields[0].name, '🪪 Аккаунты');
+  assert.match(e.fields[0].value, /Telegram:\*\* Вася · @vasya/);
+  const html = cardHtml({ v: V.cleanVisit({ src: 'tg' }), stats: { today: 1, total: 1 }, prev: null, now, acc });
+  assert.match(html, /Аккаунты — сам отметился/);
+  assert.ok(html.includes('Вася &lt;3') && !html.includes('Вася <3'));
+  assert.ok(!/class="acc"/.test(cardHtml({ v: V.cleanVisit({ src: 'tg' }), stats: { today: 1, total: 1 }, prev: null, now })));
+  console.log('visitcard: аккаунты ok');
+}

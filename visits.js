@@ -115,4 +115,41 @@ function withWho(embed, a) {
   return e;
 }
 
-module.exports = { flag, placeLine, cleanGeo, SRC, SRC_FROM, SECTIONS, WHO, DEV_OK, cleanVisit, cleanLeave, visitEmbed, withLeave, withWho, fmtDur, agoRu, plural };
+// ---------- аккаунты гостя: только те, через которые он сам отметился на сайте ----------
+const ACC = { discord: { ru: 'Discord', emo: '💬' }, telegram: { ru: 'Telegram', emo: '✈️' }, steam: { ru: 'Steam', emo: '🎮' } };
+const accLine = a => [a.name, a.handle && a.handle !== a.name ? a.handle : ''].filter(Boolean).join(' · ');
+// поле для текстовой карточки
+function accField(acc) {
+  const list = Object.keys(ACC).filter(k => acc && acc[k]);
+  if (!list.length) return null;
+  return { name: '🪪 Аккаунты', value: list.map(k => `${ACC[k].emo} **${ACC[k].ru}:** ${acc[k].url ? `[${accLine(acc[k])}](${acc[k].url})` : accLine(acc[k])}`).join('\n'), inline: false };
+}
+function withAcc(embed, acc) {
+  const e = JSON.parse(JSON.stringify(embed));
+  e.fields = (e.fields || []).filter(f => f.name !== '🪪 Аккаунты');
+  const f = accField(acc); if (f) e.fields.unshift(f);
+  return e;
+}
+// Steam OpenID: ответ Steam, который принёс сайт. Проверяем форму и что вход был именно на наш сайт;
+// настоящий ли он — спросит у Steam бот (check_authentication). → { steamid, body } или null
+function steamOpenid(oid, siteUrl) {
+  if (!oid || typeof oid !== 'object') return null;
+  const g = k => typeof oid['openid.' + k] === 'string' ? oid['openid.' + k] : '';
+  if (g('mode') !== 'id_res' || g('op_endpoint') !== 'https://steamcommunity.com/openid/login') return null;
+  if (!g('return_to').startsWith(siteUrl)) return null;
+  const m = g('claimed_id').match(/^https:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/);
+  if (!m || g('identity') !== g('claimed_id') || !g('sig') || !g('signed') || !g('response_nonce')) return null;
+  const body = new URLSearchParams();
+  for (const [k, v] of Object.entries(oid)) if (/^openid\.[a-z_.]{2,30}$/.test(k) && typeof v === 'string') body.set(k, v.slice(0, 600));
+  body.set('openid.mode', 'check_authentication');
+  return { steamid: m[1], nonce: g('response_nonce'), body: body.toString() };
+}
+// профиль Steam в XML (steamcommunity.com/profiles/<id>/?xml=1) — без ключа API
+function steamXml(xml) {
+  const tag = t => { const m = String(xml || '').match(new RegExp(`<${t}>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?</${t}>`)); return m ? m[1].trim() : ''; };
+  const name = cleanLine(tag('steamID'), 60), avatar = tag('avatarMedium') || tag('avatarIcon'), custom = tag('customURL');
+  return { name, avatar: /^https:\/\/[a-z0-9.-]+\.(steamstatic|akamaihd|cloudflare)\.[a-z.]+\//i.test(avatar) ? avatar : null,
+    custom: /^[A-Za-z0-9_-]{2,32}$/.test(custom) ? custom : '' };
+}
+
+module.exports = { ACC, accField, withAcc, steamOpenid, steamXml, flag, placeLine, cleanGeo, SRC, SRC_FROM, SECTIONS, WHO, DEV_OK, cleanVisit, cleanLeave, visitEmbed, withLeave, withWho, fmtDur, agoRu, plural };

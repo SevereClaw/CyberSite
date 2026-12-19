@@ -1282,14 +1282,16 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     if (m.vid) {
       const was = vis.seen[m.vid];
       prev = { n: (was ? was.n : 0) + 1, first: was ? was.first : Date.now(), last: was ? was.last : 0 };
-      vis.seen[m.vid] = { n: prev.n, first: prev.first, last: Date.now() };
+      vis.seen[m.vid] = { n: prev.n, first: prev.first, last: Date.now(), acc: was && was.acc };
+      if (!vis.seen[m.vid].acc) delete vis.seen[m.vid].acc;
       const keys = Object.keys(vis.seen);
       if (keys.length > 3000) keys.sort((a, b) => vis.seen[a].last - vis.seen[b].last).slice(0, keys.length - 3000).forEach(k => delete vis.seen[k]);
     }
     saveVis();
     const stats = { today: vis.days[d], total: vis.total }, now = Date.now();
-    const embed = visits.visitEmbed(v, stats, prev, now);
-    const st = { v, stats, prev, now };
+    const acc = (m.vid && vis.seen[m.vid] && vis.seen[m.vid].acc) || null;   // кто это — если уже отмечался с этого браузера
+    const embed = visits.withAcc(visits.visitEmbed(v, stats, prev, now), acc);
+    const st = { v, stats, prev, now, acc };
     const msg = await say(await cardPayload(st, embed));
     rememberCard(m.vid, msg, embed, st);
     const short = `${SRC_RU[v.src]} · ${[v.dev, v.br].filter(x => x && x !== '?').join(' ') || '?'}${prev && prev.n > 1 ? ` · ${prev.n}-й раз` : ''}`;
@@ -1327,10 +1329,22 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     emit('visit', { text: `Ответил на опрос: ${WHO_RU[m.a]}`, time: Date.now() });
   }
 
-  function addGuest(g) {
+  const VIA_RU = { discord: 'Discord', telegram: 'Telegram', steam: 'Steam' };
+  const okVid = vid => typeof vid === 'string' && /^[a-z0-9]{6,16}$/.test(vid) ? vid : '';
+  // аккаунт, через который гость отметился, — запоминаем за его браузером и дописываем в карточку захода
+  async function linkAcc(vid, g) {
+    vid = okVid(vid); if (!vid) return;
+    vis.seen = vis.seen || {};
+    const s = vis.seen[vid] = vis.seen[vid] || { n: 1, first: Date.now(), last: Date.now() };
+    s.acc = Object.assign({}, s.acc, { [g.via]: { id: String(g.id), name: g.name, handle: g.handle || '', url: g.url || null, avatar: g.avatar || null } });
+    saveVis();
+    await editCard(vid, e => visits.withAcc(e, s.acc), { acc: s.acc });
+  }
+  function addGuest(g, vid) {
     vis.guests = [g, ...vis.guests.filter(x => !(x.via === g.via && x.id === g.id))].slice(0, 100);
     saveVis();
-    const via = g.via === 'discord' ? 'Discord' : 'Telegram';
+    linkAcc(vid, g);
+    const via = VIA_RU[g.via] || g.via;
     say({ embeds: [new EmbedBuilder().setColor(0x66e0ff).setTitle(`✅ ${g.name} отметился на сайте`)
       .setDescription(`через ${via}${g.handle ? ` · ${g.handle}` : ''}`).setThumbnail(g.avatar || null).setTimestamp(new Date())] });
     log(`Отметился ${g.name} (${via})`);
@@ -1341,12 +1355,14 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   function removeGuest(via, id) {
     const before = vis.guests.length;
     vis.guests = vis.guests.filter(x => !(x.via === via && x.id === id));
-    if (vis.guests.length === before) return;
-    saveVis(); log(`Гость убрал свою отметку (${via === 'discord' ? 'Discord' : 'Telegram'})`);
+    // убрал отметку — забываем и привязку аккаунта к его браузеру
+    for (const s of Object.values(vis.seen || {})) if (s.acc && s.acc[via] && s.acc[via].id === id) delete s.acc[via];
+    if (vis.guests.length === before) { saveVis(); return; }
+    saveVis(); log(`Гость убрал свою отметку (${VIA_RU[via] || via})`);
   }
 
   const usedCodes = new Set();
-  async function onDiscordLogin(code, remove = false) {
+  async function onDiscordLogin(code, remove = false, vid = '') {
     if (!cfg.discordClientSecret || typeof code !== 'string' || code.length > 100 || usedCodes.has(code)) return;
     usedCodes.add(code);
     try {
@@ -1364,11 +1380,11 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       if (remove) return removeGuest('discord', String(u.id));
       addGuest({ via: 'discord', id: u.id, name: cleanLine(u.global_name, 60) || u.username, handle: '@' + u.username,
         avatar: u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=128` : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(u.id) >> 22n) % 6n)}.png`,
-        url: `https://discord.com/users/${u.id}`, time: Date.now() });
+        url: `https://discord.com/users/${u.id}`, time: Date.now() }, vid);
     } catch (e) { log('Discord-отметка: ошибка', e.message); }
   }
 
-  function onTelegramLogin(user, remove = false) {
+  function onTelegramLogin(user, remove = false, vid = '') {
     if (!cfg.telegramBotToken || !user || typeof user !== 'object' || !user.hash) return;
     const { hash, ...data } = user;
     const check = Object.keys(data).sort().map(k => `${k}=${data[k]}`).join('\n');
@@ -1379,7 +1395,25 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     if (remove) return removeGuest('telegram', String(data.id));
     const name = cleanLine([data.first_name, data.last_name].filter(Boolean).join(' '), 60) || data.username || 'Гость';
     addGuest({ via: 'telegram', id: String(data.id), name, handle: data.username ? '@' + data.username : '',
-      avatar: data.photo_url || null, url: data.username ? `https://t.me/${data.username}` : null, time: Date.now() });
+      avatar: data.photo_url || null, url: data.username ? `https://t.me/${data.username}` : null, time: Date.now() }, vid);
+  }
+
+  // Steam: сайт принёс ответ Steam OpenID — спрашиваем у самого Steam, настоящий ли он, и берём открытый профиль
+  const usedNonces = new Set();
+  async function onSteamLogin(oid, remove = false, vid = '') {
+    const r = visits.steamOpenid(oid, cfg.siteUrl || 'https://severeclaw.github.io/');
+    if (!r || usedNonces.has(r.nonce)) return;
+    usedNonces.add(r.nonce); if (usedNonces.size > 500) usedNonces.clear();
+    try {
+      const ok = await (await fetch('https://steamcommunity.com/openid/login', { method: 'POST', signal: AbortSignal.timeout(15_000),
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: r.body })).text();
+      if (!/is_valid\s*:\s*true/.test(ok)) return log('Steam-отметка: Steam не подтвердил вход, пропускаю');
+      if (remove) return removeGuest('steam', r.steamid);
+      let p = { name: '', avatar: null, custom: '' };
+      try { p = visits.steamXml(await (await fetch(`https://steamcommunity.com/profiles/${r.steamid}/?xml=1`, { signal: AbortSignal.timeout(15_000) })).text()); } catch (e) {}
+      addGuest({ via: 'steam', id: r.steamid, name: p.name || 'Steam ' + r.steamid.slice(-4), handle: p.custom || r.steamid,
+        avatar: p.avatar, url: p.custom ? `https://steamcommunity.com/id/${p.custom}` : `https://steamcommunity.com/profiles/${r.steamid}`, time: Date.now() }, vid);
+    } catch (e) { log('Steam-отметка: ошибка', e.message); }
   }
 
   // ---------- приём событий с сайта ----------
@@ -1400,10 +1434,12 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     else if (m.t === 'who') onWho(m);
     else if (m.t === 'review') onReview(m);
     else if (m.t === 'ask') onAsk(m);
-    else if ((m.t === 'login' || m.t === 'logout') && (m.via === 'discord' || m.via === 'telegram')) {
+    else if ((m.t === 'login' || m.t === 'logout') && (m.via === 'discord' || m.via === 'telegram' || m.via === 'steam')) {
       if (!guard.allow('login')) return;
       const rm = m.t === 'logout';
-      if (m.via === 'discord') onDiscordLogin(m.code, rm); else onTelegramLogin(m.user, rm);
+      if (m.via === 'discord') onDiscordLogin(m.code, rm, m.vid);
+      else if (m.via === 'steam') onSteamLogin(m.oid, rm, m.vid);
+      else onTelegramLogin(m.user, rm, m.vid);
     }
   }
 
