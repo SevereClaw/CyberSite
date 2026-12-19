@@ -52,6 +52,10 @@ function cardHtml(st) {
   // последняя плитка растягивается до конца ряда — без пустых клеток
   const rest = tiles.length % 3;
   if (rest) tiles[tiles.length - 1] = tiles[tiles.length - 1].replace('<div class="tl">', `<div class="tl" style="grid-column:span ${4 - rest}">`);
+  const g = v.geo;
+  const geoRow = g ? `<div class="geo">${g.cc ? `<span class="fl"><img src="https://flagcdn.com/w80/${esc(g.cc.toLowerCase())}.png" onerror="this.remove()"><em>${esc(g.cc)}</em></span>` : ''}
+    <div><small>Откуда</small><b>${esc(V.placeLine(g) || 'не понял')}</b>${g.region ? `<i>${esc(g.region)}</i>` : ''}</div>
+    ${g.vpn ? '<span class="vpn">похоже на VPN — место может быть не настоящим</span>' : ''}</div>` : '';
   const whoTag = who && V.WHO[who] ? `<div class="who ${esc(who)}">${V.WHO[who].emo} <span>Кто он мне:</span> <b>${esc(V.WHO[who].ru)}</b></div>` : '';
   const stay = leave ? `<div class="stay">
     <div class="tm"><small>На сайте</small><b>${esc(V.fmtDur(leave.dur))}</b>${leave.depth ? `<i>долистал до ${esc(leave.depth)}%</i>` : ''}</div>
@@ -80,6 +84,14 @@ body{width:1000px;color:#e8eef7;font:400 20px/1.35 Rubik,Arial,sans-serif;positi
 .hero h1{font:600 64px/1.05 Oswald,sans-serif;text-transform:uppercase;letter-spacing:.01em;margin-top:2px}
 .hero p{font-size:20px;color:#c3cede;margin-top:4px}
 code{font:500 19px Consolas,monospace;color:#fff;background:#ffffff14;padding:1px 7px}
+.geo{display:flex;align-items:center;gap:18px;margin-top:24px;padding:14px 18px;background:#0a1430;border-left:4px solid ${acc}}
+.geo small{display:block;font-size:14px;letter-spacing:.16em;text-transform:uppercase;color:#6f7e96}
+.geo b{display:block;font:600 34px/1.15 Oswald,sans-serif;letter-spacing:.01em}
+.geo i{display:block;font-style:normal;font-size:17px;color:#a3b1c6}
+.fl{position:relative;width:72px;height:48px;flex:none;display:grid;place-items:center;background:#1a2540;box-shadow:0 0 0 2px #ffffff22}
+.fl img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.fl em{font:600 22px Oswald,sans-serif;font-style:normal;color:#a3b1c6}
+.vpn{margin-left:auto;max-width:260px;padding:6px 12px;font-size:16px;line-height:1.3;color:#ffd36b;border:1px solid #ffd36b66;background:#ffd36b14}
 .who{display:inline-flex;align-items:center;gap:8px;margin-top:22px;padding:8px 16px;border-left:4px solid #66e0ff;background:#66e0ff14;font-size:20px}
 .who span{color:#a3b1c6}.who.friend{border-color:#ff6bcb;background:#ff6bcb14}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;margin-top:26px;background:#ffffff10;border:2px solid #ffffff10}
@@ -103,7 +115,7 @@ li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}li:before{content:"
   <div class="st"><b>${leave ? 'ушёл' : '● сейчас на сайте'}</b>${esc(fmtTime(now))}</div></div>
 <div class="hero"><div class="ic">${ICON[v.src] || ICON.other}</div>
   <div><small>${v.src === 'direct' ? 'зашёл' : 'пришёл'}</small><h1>${esc(v.src === 'direct' ? 'напрямую' : v.src === 'other' && v.ref ? v.ref : s.ru)}</h1><p>${howLine(v)}</p></div></div>
-${whoTag}<div class="grid">${tiles.join('')}</div>${stay}
+${geoRow}${whoTag}<div class="grid">${tiles.join('')}</div>${stay}
 <div class="ft"><b>SEVERECLAW · ГОСТИ</b><span>severeclaw.github.io</span></div>
 </div></body></html>`;
 }

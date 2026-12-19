@@ -22,6 +22,18 @@ const SECTIONS = { now: 'Сейчас', moments: 'Моменты', links: 'Св�
   telegram: 'Telegram', friends: 'Друзья', guests: 'Гости', changes: 'Изменения', projects: 'Проекты' };
 const WHO = { friend: { ru: 'Друг', emo: '🫂' }, acq: { ru: 'Знакомый', emo: '🤝' }, stranger: { ru: 'Незнакомец', emo: '👤' } };
 
+// Откуда гость (страна и город по IP — определяет сам сайт). Только названия, без IP.
+function cleanGeo(g) {
+  if (!g || typeof g !== 'object') return null;
+  const cc = /^[A-Za-z]{2}$/.test(String(g.cc || '')) ? String(g.cc).toUpperCase() : '';
+  const r = { cc, country: cleanLine(g.country, 40), region: cleanLine(g.region, 50), city: cleanLine(g.city, 40), vpn: !!g.vpn };
+  if (r.region === r.city) r.region = '';
+  return r.cc || r.country || r.city ? r : null;
+}
+// флаг страны из двух букв кода: RU → 🇷🇺
+const flag = cc => cc ? String.fromCodePoint(...[...cc].map(c => 0x1F1E6 + c.charCodeAt(0) - 65)) : '';
+const placeLine = g => g ? [g.country, g.city].filter(Boolean).join(', ') : '';
+
 // Всё, что прислал сайт, — чужие данные: оставляем только знакомые значения и короткие строки.
 function cleanVisit(m) {
   const pick = (v, ok, def) => ok.includes(v) ? v : def;
@@ -35,6 +47,7 @@ function cleanVisit(m) {
     tz: /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/.test(String(m.tz || '')) ? String(m.tz).slice(0, 40) : '',
     ref: /^[a-z0-9.-]{3,80}$/i.test(String(m.ref || '')) ? String(m.ref).toLowerCase() : '',
     how: ['link', 'ref', 'app'].includes(m.how) ? m.how : '',
+    geo: cleanGeo(m.geo),
     at: SECTIONS[String(m.at || '').replace(/^#/, '')] ? String(m.at).replace(/^#/, '') : '',
     back: !!m.back,
     theme: cleanLine(m.theme, 30),
@@ -73,11 +86,13 @@ function visitEmbed(v, stats, prev, now = Date.now()) {
   const n = prev ? prev.n : 1;
   const title = n > 1 ? `🔁 Гость вернулся — ${n}-й визит` : '👁 Новый гость на сайте';
   const from = `${s.emo} ${SRC_FROM[v.src]}${v.ref && v.src !== 'direct' ? ` · \`${v.ref}\`` : ''}`;
-  const fields = [
+  const fields = [];
+  if (v.geo) fields.push({ name: `${flag(v.geo.cc) || '📍'} Откуда`, value: (placeLine(v.geo) || '—') + (v.geo.region ? ` · ${v.geo.region}` : '') + (v.geo.vpn ? '\n⚠️ похоже на VPN — место может быть не настоящим' : ''), inline: false });
+  fields.push(
     { name: '📱 Устройство', value: devLine(v) || 'не понял', inline: true },
     { name: '🌍 Язык и пояс', value: [v.lang, tzCity(v.tz)].filter(Boolean).join(' · ') || '—', inline: true },
     { name: '📊 Счётчик', value: `сегодня **${stats.today}**-й · всего ${stats.total}`, inline: true },
-  ];
+  );
   if (v.scr) fields.push({ name: '🖥 Экран', value: v.scr.replace('x', '×'), inline: true });
   if (v.at) fields.push({ name: '📍 Открыл раздел', value: SECTIONS[v.at], inline: true });
   if (n > 1 && prev.last) fields.push({ name: '🕓 Прошлый визит', value: `${agoRu(now - prev.last)} · впервые ${agoRu(now - prev.first)}`, inline: true });
@@ -100,4 +115,4 @@ function withWho(embed, a) {
   return e;
 }
 
-module.exports = { SRC, SRC_FROM, SECTIONS, WHO, DEV_OK, cleanVisit, cleanLeave, visitEmbed, withLeave, withWho, fmtDur, agoRu, plural };
+module.exports = { flag, placeLine, cleanGeo, SRC, SRC_FROM, SECTIONS, WHO, DEV_OK, cleanVisit, cleanLeave, visitEmbed, withLeave, withWho, fmtDur, agoRu, plural };
