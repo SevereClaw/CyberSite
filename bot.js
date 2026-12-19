@@ -142,7 +142,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
         lyric_mode: (isLyric(a.details) || isLyric(a.state)) || undefined,
         art: a.type === 0 && !isVpn(a) ? (lookupArt(a.name), artCache.get(a.name) || null) : undefined,
       // свой статус: если играет MP3 Плеер — название, исполнитель и альбом из его nowplaying.json
-      })).map(a => u.id === cfg.ownerId ? nowPlaying.patchActivity(a, nowPlaying.readNowPlaying()) : a),
+      })).map(a => u.id === cfg.ownerId ? nowPlaying.patchActivity(nowPlaying.fromLyricState(a), nowPlaying.readNowPlaying()) : a),
     };
   }
 
@@ -312,7 +312,12 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const unpause = t => typeof t === 'string' ? (t.replace(/^\s*(⏸\uFE0F?\s*)?(на паузе|paused|пауза)\s*[•·:|—-]?\s*/i, '').replace(/^\s*⏸\uFE0F?\s*/, '').trim() || null) : t;
     const title = unpause(a.details) || a.details, artist = unpause(a.state);
     const key = [a.name, title, artist].join('|');
-    if (key === lastTrackKey) return;
+    if (key === lastTrackKey) {
+      // обложка из файла появляется не сразу (Music → Discord сначала её загружает) — дописываем
+      const top = act.music.tracks[0], c = coverOf(a);
+      if (top && top.key === key && c && top.cover !== c) { top.cover = c; actDirty = true; saveAct(); schedule(); }
+      return;
+    }
     lastTrackKey = key;
     const last = act.music.tracks[0];
     if (last && last.key === key && Date.now() - last.time < 15 * 60_000) return;   // тот же трек после перезапуска

@@ -26,11 +26,24 @@ function patchActivity(a, np) {
   const ours = /mp3/i.test(a.name || '') || (np.length && len && Math.abs(len - np.length) < 3);
   if (!ours) return a;
   const paused = np.state === 'paused';
+  let title = np.title, artist = np.artist || '';
+  const m = !artist && /^(.+?)\s+[—–-]\s+(.+)$/.exec(title);     // без тегов — имя файла «Исполнитель — Песня»
+  if (m) { artist = m[1].trim(); title = m[2].trim(); }
   return Object.assign({}, a, {
-    details: np.title, state: (paused ? '⏸ На паузе · ' : '') + (np.artist || '') || null,
+    details: title, state: (paused ? '⏸ На паузе · ' : '') + artist || null,
     assets: Object.assign({}, a.assets || {}, { large_text: np.album || (a.assets && a.assets.large_text) || null }),
     np: true,
   });
 }
 
-module.exports = { NP_PATH, readNowPlaying, patchActivity };
+// Music → Discord в режиме «текст песни строчками» пишет строку песни в первую строку,
+// а название — во вторую: «Песня — Исполнитель» (на паузе — «⏸ На паузе · Песня — Исполнитель»).
+// Бот прячет строку песни (details = null) — возвращаем название на место.
+function fromLyricState(a) {
+  if (!a || a.type !== 2 || a.details || !a.lyric_mode || typeof a.state !== 'string') return a;
+  const m = a.state.match(/^(\s*⏸\uFE0F?\s*(?:на паузе\s*·\s*)?)?(.+?)\s+—\s+(.+)$/i);
+  if (!m) return a;
+  return Object.assign({}, a, { details: m[2].trim(), state: (m[1] ? '⏸ На паузе · ' : '') + m[3].trim() });
+}
+
+module.exports = { NP_PATH, readNowPlaying, patchActivity, fromLyricState };
