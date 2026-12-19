@@ -30,9 +30,12 @@ function shinriAt(t, matches, cur) {
 
 // messages — сообщения канала (discord.js Message или объекты REST), новые первыми
 // shinri: true — канал только с клипами Shinri Trial (игра известна заранее)
+// На сайт идут только видео, отправленные вебхуком (MidnightClips); файлы, выложенные людьми руками, пропускаем.
+const fromWebhook = msg => !!(msg && (msg.webhookId || msg.webhook_id));
 function fromMessages(messages, { matches = [], cur = null, limit = 12, shinri = false } = {}) {
   const out = [];
   for (const msg of messages) {
+    if (!fromWebhook(msg)) continue;
     const atts = msg.attachments && typeof msg.attachments.values === 'function' ? [...msg.attachments.values()] : (msg.attachments || []);
     for (const a of atts) {
       const name = a.name || a.filename || '';
@@ -52,4 +55,4 @@ function fromMessages(messages, { matches = [], cur = null, limit = 12, shinri =
   return out;
 }
 
-module.exports = { parseName, shinriAt, fromMessages };
+module.exports = { parseName, shinriAt, fromMessages, fromWebhook };

@@ -8,8 +8,8 @@ assert.strictEqual(parseName('random.mp4').game, null);
 const t = new Date(2026, 11, 16, 15, 20, 11).getTime();
 const matches = [{ start: t - 10 * 60e3, end: t + 5 * 60e3, char: 'Нагито Комаэда', charId: 'character2_2', ids: { 'Кокичи Ома': 'character3_2' },
   timeline: [{ t: t - 10 * 60e3, char: 'Нагито Комаэда', stage: 'Расследование', round: 1 }, { t: t - 60e3, char: 'Кокичи Ома', stage: 'Классный суд', round: 2 }] }];
-const msgs = [{ id: '1', createdTimestamp: t + 30e3, channelId: '9', attachments: [{ id: 'a', name: "Garry's Mod 2026-12-16 15-20-11.mp4", url: 'u', contentType: 'video/mp4', size: 5 }] },
-  { id: '2', createdTimestamp: t, attachments: [{ id: 'b', name: 'pic.png', url: 'x', contentType: 'image/png' }] }];
+const msgs = [{ id: '1', webhookId: 'h1', createdTimestamp: t + 30e3, channelId: '9', attachments: [{ id: 'a', name: "Garry's Mod 2026-12-16 15-20-11.mp4", url: 'u', contentType: 'video/mp4', size: 5 }] },
+  { id: '2', webhookId: 'h1', createdTimestamp: t, attachments: [{ id: 'b', name: 'pic.png', url: 'x', contentType: 'image/png' }] }];
 const c = fromMessages(msgs, { matches });
 assert.strictEqual(c.length, 1);
 assert.deepStrictEqual([c[0].game, c[0].char, c[0].charId, c[0].stage, c[0].round], ['Shinri Trial', 'Кокичи Ома', 'character3_2', 'Классный суд', 2]);
@@ -18,10 +18,19 @@ console.log('clips ok');
 // отдельный канал Shinri: любой клип оттуда — Shinri Trial
 {
   const c = require('../clips');
-  const msg = { id: '9', channelId: '2', createdTimestamp: Date.parse('2026-12-17T20:00:00Z'), attachments: [{ id: 'x', url: 'u', name: 'firefox 2026-12-17 23-00-00.mp4', content_type: 'video/mp4' }] };
+  const msg = { id: '9', webhook_id: 'h2', channelId: '2', createdTimestamp: Date.parse('2026-12-17T20:00:00Z'), attachments: [{ id: 'x', url: 'u', name: 'firefox 2026-12-17 23-00-00.mp4', content_type: 'video/mp4' }] };
   const a = c.fromMessages([msg], { shinri: true })[0];
   require('assert').deepStrictEqual([a.game, a.cat], ['Shinri Trial', 'shinri']);
   const b = c.fromMessages([msg], {})[0];
   require('assert').deepStrictEqual([b.game, b.cat], ['firefox', 'games']);
   console.log('clips: отдельный канал Shinri ok');
+}
+
+// только вебхуки: видео, выложенное человеком (без webhookId), на сайт не попадает
+{
+  const { fromMessages } = require('../clips');
+  const att = [{ id: 'v', url: 'u', name: 'Клип 2026-12-16 15-20-11.mp4', content_type: 'video/mp4' }];
+  const got = fromMessages([{ id: '1', author: { id: 'user' }, attachments: att }, { id: '2', webhookId: 'h', attachments: [Object.assign({}, att[0], { id: 'w' })] }], {});
+  require('assert').deepStrictEqual(got.map(c => c.id), ['w']);
+  console.log('clips: только вебхуки ok');
 }
