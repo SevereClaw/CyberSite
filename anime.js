@@ -44,8 +44,11 @@ function alEntry(e) {
 const DUR = { tv: 24, tv_short: 12, movie: 100, ova: 28, ona: 20, special: 15, tv_special: 30, music: 4, pv: 2, cm: 1 };
 const KIND_RU = { tv: 'Сериалы', tv_short: 'Сериалы', movie: 'Фильмы', ova: 'OVA', ona: 'ONA', special: 'Спешлы', tv_special: 'Спешлы', music: 'Клипы' };
 
+// статус коротко (экономим место в gist): c — просмотрено, w — смотрю, h — отложено, d — брошено, p — в планах
+const ST_SHORT = { completed: 'c', watching: 'w', rewatching: 'w', on_hold: 'h', dropped: 'd', planned: 'p' };
+
 // все записи → то, что уходит на сайт
-function summarize(all, { watchingMax = 12, doneMax = 80 } = {}) {
+function summarize(all, { watchingMax = 12, doneMax = 80, allMax = 400 } = {}) {
   const es = (all || []).filter(x => x && x.title);
   const by = s => es.filter(x => x.status === s);
   const recent = (a, b) => (b.updated || 0) - (a.updated || 0);
@@ -67,6 +70,9 @@ function summarize(all, { watchingMax = 12, doneMax = 80 } = {}) {
   return {
     list: watching.slice(0, watchingMax).map(({ status, dur, year, ...x }) => x),
     done: done.slice().sort(recent).slice(0, doneMax).map(slim),
+    // весь список со статусами — для панели на сайте (просмотрено / брошено / …)
+    all: es.slice().sort(recent).slice(0, allMax).map(x => ({ title: x.title, alt: x.alt, img: x.img, url: x.url, st: ST_SHORT[x.status] || 'w',
+      ep: x.ep || null, total: x.total || null, score: x.score, kind: x.kind, year: x.year, updated: x.updated })),
     best: done.filter(x => x.score).sort((a, b) => b.score - a.score || recent(a, b)).slice(0, 10).map(slim),
     stats,
   };

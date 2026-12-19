@@ -25,6 +25,8 @@ assert.deepStrictEqual([al[0].title, al[0].ep, al[0].aired, al[0].ongoing, al[0]
   assert.strictEqual(r.list[0].title, 'A'); assert.ok(calls[1].includes('/api/users/42/anime_rates?limit=5000'));
   assert.deepStrictEqual(r.done.map(x => x.title), ['C', 'B']);
   assert.deepStrictEqual(r.best.map(x => x.title), ['B', 'C']);
+  assert.deepStrictEqual(r.all.map(x => x.title + ':' + x.st), ['A:w', 'E:d', 'C:c', 'D:p', 'B:c']);
+  assert.deepStrictEqual([r.all[1].ep, r.all[1].total], [3, 12]);
   const st = r.stats;
   assert.deepStrictEqual([st.completed, st.watching, st.planned, st.dropped, st.episodes, st.avg], [2, 1, 1, 1, 1 + 24 + 1 + 3, 6.7]);
   assert.strictEqual(st.hours, Math.round((28 * 24 + 100) / 60));
