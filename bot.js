@@ -13,6 +13,7 @@ const { createOg, renderHtml } = require('./og');
 const visitcard = require('./visitcard');
 const clipsLib = require('./clips');
 const animeLib = require('./anime');
+const nowPlaying = require('./nowplaying');
 const extras = require('./extras');
 const visits = require('./visits');
 
@@ -140,7 +141,8 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
                              small_image: a.assets.smallImage || null, small_text: a.assets.smallText || null } : null,
         lyric_mode: (isLyric(a.details) || isLyric(a.state)) || undefined,
         art: a.type === 0 && !isVpn(a) ? (lookupArt(a.name), artCache.get(a.name) || null) : undefined,
-      })),
+      // свой статус: если играет MP3 Плеер — название, исполнитель и альбом из его nowplaying.json
+      })).map(a => u.id === cfg.ownerId ? nowPlaying.patchActivity(a, nowPlaying.readNowPlaying()) : a),
     };
   }
 

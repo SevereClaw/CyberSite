@@ -8,7 +8,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/files.test.js && node test/guard.test.js && node test/shinri.test.js && node test/roblox.test.js && node test/og.test.js && node test/clips.test.js && node test/anime.test.js && node test/extras.test.js && node test/visits.test.js && node test/visitcard.test.js",
+    "test": "node test/files.test.js && node test/guard.test.js && node test/shinri.test.js && node test/roblox.test.js && node test/og.test.js && node test/clips.test.js && node test/anime.test.js && node test/nowplaying.test.js && node test/extras.test.js && node test/visits.test.js && node test/visitcard.test.js",
     "dist": "electron-builder --win --publish always"
   },
   "dependencies": {
@@ -25,7 +25,7 @@
   "build": {
     "appId": "io.github.severeclaw.cybersite",
     "productName": "CyberSite",
-    "files": ["main.js", "preload.js", "bot.js", "guard.js", "shinri.js", "roblox.js", "og.js", "clips.js", "anime.js", "extras.js", "visits.js", "visitcard.js", "ui/**", "build/icon.png", "build/tray.png", "package.json"],
+    "files": ["main.js", "preload.js", "bot.js", "guard.js", "shinri.js", "roblox.js", "og.js", "clips.js", "anime.js", "nowplaying.js", "extras.js", "visits.js", "visitcard.js", "ui/**", "build/icon.png", "build/tray.png", "package.json"],
     "directories": { "buildResources": "build", "output": "dist" },
     "win": { "target": "nsis", "icon": "build/icon.png" },
     "nsis": {
