@@ -71,17 +71,30 @@ function parseTasklist(out) {
   return [...names];
 }
 // repos: [{ name, aliases?:[] }] → имена репозиториев, чья программа сейчас открыта.
-function matchRunning(procs, repos, skip) {
+// windowed — процессы с видимым окном (null — не знаем, тогда хватает того, что процесс запущен).
+// Программа, свёрнутая в трей (окно закрыли крестиком, а процесс живёт), открытой не считается —
+// кроме TRAY_APPS, которые и работают из трея.
+function matchRunning(procs, repos, skip, windowed = null) {
   const have = new Set((procs || []).map(normName).filter(Boolean));
+  const win = windowed ? new Set([...windowed].map(normName).filter(Boolean)) : null;
   const no = new Set((skip || []).map(normName));
+  const tray = new Set(TRAY_APPS.map(normName));
   const out = [];
   for (const r of repos || []) {
     const keys = [r.name].concat(r.aliases || []).map(normName).filter(k => k.length >= 3);
     if (no.has(normName(r.name))) continue;
-    if (keys.some(k => have.has(k))) out.push(r.name);
+    if (!keys.some(k => have.has(k))) continue;
+    if (win && !tray.has(normName(r.name)) && !keys.some(k => win.has(k))) continue;
+    out.push(r.name);
   }
   return out;
 }
+// Вывод PowerShell: по имени процесса (без .exe) в строке — те, у кого есть видимое главное окно.
+function parseWindowed(out) {
+  return new Set(String(out || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean));
+}
+// Программы, которые работают из трея без окна, — для них хватает запущенного процесса.
+const TRAY_APPS = ['MidnightClips', 'DiscordMonitror'];
 // Известные имена процессов, которые не совпадают с именем репозитория.
 const RUN_ALIASES = {
   CyberDirStart: ['CyberDirStat', 'windirstat'],
@@ -115,4 +128,4 @@ function seedYear(year, days) {
 }
 
 module.exports = { parseAchievements, achievementsSummary, releaseSummary, cleanNotes, readmeBlurb,
-  parseTasklist, matchRunning, normName, RUN_ALIASES, bumpYear, seedYear };
+  parseTasklist, parseWindowed, matchRunning, normName, RUN_ALIASES, TRAY_APPS, bumpYear, seedYear };

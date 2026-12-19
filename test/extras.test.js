@@ -51,3 +51,15 @@ const y = x.bumpYear({ '2025-01-01': 5, '2026-12-17': 10 }, '2026-12-18', 1.25, 
 assert.deepStrictEqual(y, { '2026-12-17': 10, '2026-12-18': 1.3 });
 assert.deepStrictEqual(x.seedYear({ '2026-12-17': 10 }, { '2026-12-17': { A: 50 }, '2026-12-16': { A: 30, B: 40 } }), { '2026-12-17': 10, '2026-12-16': 40 });
 console.log('extras ok');
+
+// свёрнутая в трей программа (окна нет) открытой не считается; программы из трея — считаются
+{
+  const procs = ['nekobox.exe', 'nekobox_core.exe', 'MidnightClips.exe', 'MP3 Player.exe'];
+  const repos = [{ name: 'NekoBoxP3R', aliases: x.RUN_ALIASES.NekoBoxP3R }, { name: 'MidnightClips' }, { name: 'MP3-Player', aliases: x.RUN_ALIASES['MP3-Player'] }];
+  assert.deepStrictEqual(x.matchRunning(procs, repos, [], null), ['NekoBoxP3R', 'MidnightClips', 'MP3-Player']);
+  const onlyPlayer = x.parseWindowed('MP3 Player\r\nexplorer\r\n');
+  assert.deepStrictEqual(x.matchRunning(procs, repos, [], onlyPlayer), ['MidnightClips', 'MP3-Player']);
+  const nekoOpen = x.parseWindowed('nekobox\r\n');
+  assert.deepStrictEqual(x.matchRunning(procs, repos, [], nekoOpen), ['NekoBoxP3R', 'MidnightClips']);
+  console.log('extras: окно или трей ok');
+}

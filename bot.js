@@ -652,13 +652,22 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
 
   // ---------- «сейчас запущено»: какие из моих программ открыты на этом ПК ----------
   let running = [], runTimer = null, programRepos = null;
+  // процессы с видимым окном (у свёрнутых в трей окна нет). Не вышло — null: тогда считаем по одному списку процессов
+  function windowedProcs() {
+    return new Promise(res => require('child_process').execFile('powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $_.ProcessName }'],
+      { windowsHide: true, timeout: 20_000, maxBuffer: 1 << 20 }, (err, out) => res(err ? null : extras.parseWindowed(out))));
+  }
   function checkRunning() {
     if (process.platform !== 'win32') return;
-    require('child_process').execFile('tasklist', ['/fo', 'csv', '/nh'], { windowsHide: true, timeout: 15_000, maxBuffer: 4 << 20 }, (err, out) => {
+    require('child_process').execFile('tasklist', ['/fo', 'csv', '/nh'], { windowsHide: true, timeout: 15_000, maxBuffer: 4 << 20 }, async (err, out) => {
       if (err) return;
       const names = programRepos || Object.keys(act.programs || {}).concat(Object.keys(extras.RUN_ALIASES));
       const repos = [...new Set(names)].map(n => ({ name: n, aliases: extras.RUN_ALIASES[n] || [] }));
-      const now = extras.matchRunning(extras.parseTasklist(out), repos, ['CyberSite']);
+      const procs = extras.parseTasklist(out);
+      // окна проверяем, только если хоть одна моя программа запущена (PowerShell не дёргаем зря)
+      const win = extras.matchRunning(procs, repos, ['CyberSite']).length ? await windowedProcs() : null;
+      const now = extras.matchRunning(procs, repos, ['CyberSite'], win);
       if (now.join('|') !== running.join('|')) {
         running = now;
         log(now.length ? 'Сейчас открыто: ' + now.join(', ') : 'Мои программы закрыты');
