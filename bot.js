@@ -246,6 +246,21 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     return m ? m[1] : null;
   };
   let lobbyQueue = Promise.resolve(), lobbyNote = '';
+  // История лобби из сообщений канала «Я в лобби»: так и у клипов, снятых до записи истории, видно лобби
+  async function backfillHubs() {
+    const chId = lobbyChannelId(); if (!chId || !client.isReady()) return;
+    try {
+      const ch = await client.channels.fetch(chId); const items = []; let before;
+      for (let i = 0; i < 5; i++) {
+        const page = await ch.messages.fetch(Object.assign({ limit: 100 }, before ? { before } : {}));
+        if (!page.size) break;
+        for (const m of page.values()) if (m.author && m.author.id === client.user.id) { const h = shinri.hubFromLobbyMsg(m); if (h && !h.live) items.push(h); }
+        before = page.last().id; if (page.size < 100) break;
+      }
+      const r = shinri.mergeHubLog(act.shinri.hubLog, items);
+      if (r.added) { act.shinri.hubLog = r.log; saveAct(); log(`Лобби: восстановил из канала ${r.added} визит(ов) — для подписи старых клипов`); setTimeout(fetchClips, 2_000); }
+    } catch (e) { log('Лобби: не смог прочитать историю канала —', e.message); }
+  }
   function lobbyAnnounce(key, why) { lobbyQueue = lobbyQueue.then(() => lobbyPost(key, why)).catch(() => {}); }
   async function lobbyPost(key, why) {
     const chId = lobbyChannelId();
@@ -1561,7 +1576,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     steamNowTimer = setInterval(fetchSteamNow, 180_000); setTimeout(fetchSteamNow, 6_000);
     commitsTimer = setInterval(fetchCommits, 20 * 60_000); setTimeout(fetchCommits, 20_000);
     shinriTimer = setInterval(() => { fetchShinriProfile(); fetchShinriServers(); fetchShinriKills(); }, 20 * 60_000); setTimeout(fetchShinriProfile, 24_000); setTimeout(fetchShinriServers, 30_000); setTimeout(fetchShinriKills, 45_000);
-    clipsTimer = setInterval(fetchClips, 10 * 60_000); setTimeout(fetchClips, 10_000);
+    clipsTimer = setInterval(fetchClips, 10 * 60_000); setTimeout(fetchClips, 10_000); setTimeout(backfillHubs, 6_000);
     progTimer = setInterval(fetchPrograms, 60 * 60_000); setTimeout(fetchPrograms, 35_000);
     runTimer = setInterval(checkRunning, 60_000); setTimeout(checkRunning, 4_000);
     setupInbox(); inboxTimer = setInterval(() => setupInbox(), 5 * 60_000);

@@ -208,3 +208,16 @@ console.log('ok: ник игрока не считается персонаже�
   assert.deepStrictEqual(store.hubLog.map(h => [h.key, h.end - h.start]), [['Лобби #4', 60e3], ['Лобби #2', 0]]);
   console.log('shinri: история лобби ok');
 }
+
+// история лобби из сообщений канала «Я в лобби»
+{
+  const sh = require('../shinri');
+  const gone = { createdTimestamp: 1000, editedTimestamp: 9000, embeds: [{ description: '~~Сидел в **Лобби #4**~~ · ушёл в матч' }] };
+  const live = { createdTimestamp: 20000, embeds: [{ title: 'SevereClaw в Лобби #2 — заходите!' }] };
+  assert.deepStrictEqual(sh.hubFromLobbyMsg(gone), { key: 'Лобби #4', start: 1000, end: 9000 });
+  assert.strictEqual(sh.hubFromLobbyMsg(live, 30000).key, 'Лобби #2');
+  assert.strictEqual(sh.hubFromLobbyMsg({ createdTimestamp: 1, embeds: [{ title: 'другое' }] }), null);
+  const r = sh.mergeHubLog([{ key: 'Лобби #4', start: 2000, end: 8000 }], [sh.hubFromLobbyMsg(gone), { key: 'Лобби #1', start: 100, end: 500 }]);
+  assert.deepStrictEqual([r.added, r.log.map(x => x.key)], [1, ['Лобби #1', 'Лобби #4']]);
+  console.log('shinri: лобби из канала ok');
+}

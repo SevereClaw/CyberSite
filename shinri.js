@@ -423,4 +423,28 @@ async function fetchProfile(uid, { fetch: f = fetch, base = REVIEWS_BASE } = {})
   };
 }
 
-module.exports = { isFall, SHINRI_APP, CHAR_IDS, idOf, isChar, hubKey, isShinri, parse, createTracker, fetchProfile, fetchServers, fetchKills, killsSummary, trialOf, matesOf };
+// Сообщение бота в канале «Я в лобби» → когда в каком лобби сидел (для старых клипов, до истории лобби).
+// Живое: «<ник> в Лобби #4 — заходите!»; погашенное: «~~Сидел в **Лобби #4**~~ · …» — конец = время правки.
+function hubFromLobbyMsg(msg, now = Date.now()) {
+  const e = msg && (msg.embeds || [])[0]; if (!e) return null;
+  const title = e.title || '', desc = e.description || '';
+  const start = msg.createdTimestamp || (msg.timestamp ? Date.parse(msg.timestamp) : 0);
+  const edited = msg.editedTimestamp || (msg.edited_timestamp ? Date.parse(msg.edited_timestamp) : 0);
+  let m = desc.match(/Сидел в \*{0,2}(.+?)\*{0,2}~~/);
+  if (m && start) return { key: hubKey(m[1]), start, end: edited || start };
+  m = title.match(/ в (.+?) — заходите/);
+  if (m && start) return { key: hubKey(m[1]), start, end: now, live: true };
+  return null;
+}
+// добавить восстановленные визиты в историю, не дублируя уже записанные
+function mergeHubLog(log, items) {
+  const out = (Array.isArray(log) ? log : []).slice(); let added = 0;
+  for (const h of items || []) {
+    if (!h || !h.key || out.some(x => x.key === h.key && x.start <= h.end + 60_000 && h.start <= x.end + 60_000)) continue;
+    out.push({ key: h.key, start: h.start, end: h.end }); added++;
+  }
+  out.sort((a, b) => a.start - b.start);
+  return { log: out.slice(-400), added };
+}
+
+module.exports = { hubFromLobbyMsg, mergeHubLog, isFall, SHINRI_APP, CHAR_IDS, idOf, isChar, hubKey, isShinri, parse, createTracker, fetchProfile, fetchServers, fetchKills, killsSummary, trialOf, matesOf };
