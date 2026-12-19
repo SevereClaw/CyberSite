@@ -17,8 +17,17 @@ const al = fromAniList({ data: { MediaListCollection: { lists: [{ entries: [
 assert.deepStrictEqual([al[0].title, al[0].ep, al[0].aired, al[0].ongoing, al[0].img, al[0].updated], ['Frieren', 5, 11, true, 'https://img/x.jpg', 100000]);
 (async () => {
   const calls = [];
-  const fake = async (url) => { calls.push(url); return { ok: true, json: async () => /\/users\/Sev\?/.test(url) ? { id: 42, nickname: 'Sev' } : /rewatching/.test(url) ? [] : [{ status: 'watching', episodes: 1, updated_at: '2026-01-01', anime: { name: 'A', url: '/animes/a', episodes: 12, status: 'released' } }] }; };
+  const rate = (status, name, ep, total, kind, score, d) => ({ status, episodes: ep, score, updated_at: d, anime: { name, url: '/animes/' + name, episodes: total, status: 'released', kind } });
+  const fake = async (url) => { calls.push(url); return { ok: true, json: async () => /\/users\/Sev\?/.test(url) ? { id: 42, nickname: 'Sev' } : [
+    rate('watching', 'A', 1, 12, 'tv', 0, '2026-01-05'), rate('completed', 'B', 0, 24, 'tv', 9, '2026-01-01'), rate('completed', 'C', 1, 1, 'movie', 7, '2026-01-03'),
+    rate('planned', 'D', 0, 12, 'tv', 0, '2026-01-02'), rate('dropped', 'E', 3, 12, 'tv', 4, '2026-01-04')] }; };
   const r = await fetchList({ src: 'shikimori', user: 'Sev' }, fake);
-  assert.strictEqual(r.list[0].title, 'A'); assert.ok(calls[1].includes('/api/users/42/anime_rates'));
+  assert.strictEqual(r.list[0].title, 'A'); assert.ok(calls[1].includes('/api/users/42/anime_rates?limit=5000'));
+  assert.deepStrictEqual(r.done.map(x => x.title), ['C', 'B']);
+  assert.deepStrictEqual(r.best.map(x => x.title), ['B', 'C']);
+  const st = r.stats;
+  assert.deepStrictEqual([st.completed, st.watching, st.planned, st.dropped, st.episodes, st.avg], [2, 1, 1, 1, 1 + 24 + 1 + 3, 6.7]);
+  assert.strictEqual(st.hours, Math.round((28 * 24 + 100) / 60));
+  assert.deepStrictEqual(st.kinds, [{ name: 'Сериалы', n: 1 }, { name: 'Фильмы', n: 1 }]);
   console.log('anime ok');
 })().catch(e => { console.error(e); process.exit(1); });

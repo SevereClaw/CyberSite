@@ -925,10 +925,10 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const src = animeLib.parseSource(cfg.anime);
     if (!src) { if (act.anime) { act.anime = null; actDirty = true; schedule(); } return; }
     try {
-      const { list, url } = await animeLib.fetchList(src, xfetch);
-      const was = JSON.stringify(act.anime && act.anime.list);
-      act.anime = { src: src.src, user: src.user, url, list, checked: Date.now() };
-      if (JSON.stringify(list) !== was) { log(`Аниме (${src.src === 'anilist' ? 'AniList' : 'Shikimori'}): смотрю ${list.length}${list[0] ? ', последнее — «' + list[0].title + '» (' + list[0].ep + ' эп.)' : ''}`); actDirty = true; saveAct(); schedule(); }
+      const r = await animeLib.fetchList(src, xfetch), list = r.list;
+      const was = act.anime && JSON.stringify([act.anime.list, act.anime.done, act.anime.stats]);
+      act.anime = Object.assign({ src: src.src, user: src.user, checked: Date.now() }, r);
+      if (JSON.stringify([r.list, r.done, r.stats]) !== was) { log(`Аниме (${src.src === 'anilist' ? 'AniList' : 'Shikimori'}): смотрю ${list.length}, просмотрено ${r.stats.completed}, ≈${r.stats.hours} ч${list[0] ? '; последнее — «' + list[0].title + '» (' + list[0].ep + ' эп.)' : ''}`); actDirty = true; saveAct(); schedule(); }
     } catch (e) { log('Аниме: не получилось —', e.message); }
   }
 
