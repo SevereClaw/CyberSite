@@ -731,9 +731,11 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   let clipsTimer = null, clipsNote = '';
   // ID канала: просто число, <#канал> или ссылка discord.com/channels/<сервер>/<канал>[/<сообщение>] — берём именно канал
   const chanId = v => { v = String(v || '').trim(); const m = v.match(/channels\/(?:\d{17,20}|@me)\/(\d{17,20})/) || v.match(/(\d{17,20})/); return m ? m[1] : null; };
-  const clipsChannelId = () => chanId(cfg.clipsChannel);               // клипы из обычных игр
-  const clipsShinriId = () => chanId(cfg.clipsShinriChannel);           // отдельный канал с клипами Shinri Trial
-  const clipChannels = () => [...new Set([clipsChannelId(), clipsShinriId()].filter(Boolean))];
+  // в поле можно указать несколько каналов — через запятую, пробел или с новой строки
+  const chanIds = v => [...new Set(String(v || '').split(/[\s,;]+/).map(chanId).filter(Boolean))];
+  const clipsChannelIds = () => chanIds(cfg.clipsChannel);              // клипы из обычных игр
+  const clipsShinriIds = () => chanIds(cfg.clipsShinriChannel);         // отдельные каналы с клипами Shinri Trial
+  const clipChannels = () => [...new Set([...clipsChannelIds(), ...clipsShinriIds()])];
   async function readClipChannel(id) {
     const ch = await client.channels.fetch(id);
     let msgs = [...(await ch.messages.fetch({ limit: 60 })).values()];
@@ -759,7 +761,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const all = [], notes = [];
     let okAny = false;
     for (const id of ids) {
-      const shinriCh = id === clipsShinriId() && id !== clipsChannelId();
+      const shinriCh = clipsShinriIds().includes(id) && !clipsChannelIds().includes(id);
       try {
         const msgs = await readClipChannel(id);
         all.push(...clipsLib.fromMessages(msgs, { matches: (act.shinri && act.shinri.matches) || [], cur: act.shinri && act.shinri.cur, limit: 12, shinri: shinriCh }));
@@ -1383,7 +1385,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       return ch;
     } catch (e) {
       // нет права «Управлять каналами» — запасной вариант: канал с клипами (сообщения там не задерживаются)
-      const alt = clipsChannelId() && await client.channels.fetch(clipsChannelId()).catch(() => null);
+      const alt = clipsChannelIds()[0] && await client.channels.fetch(clipsChannelIds()[0]).catch(() => null);
       if (alt) return alt;
       throw new Error('не могу создать канал (' + e.message + ')');
     }
