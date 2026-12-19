@@ -197,3 +197,14 @@ console.log('ok: ник игрока не считается персонаже�
   assert.strictEqual(s.withKills, 1);
   console.log('shinri: падение не считается ok');
 }
+
+// история лобби — для подписи клипов
+{
+  const sh = require('../shinri');
+  let now = 1_000_000; const store = {};
+  const tr = sh.createTracker(store, { now: () => now });
+  const hub = n => ({ name: 'Shinri Trial', details: `Лобби #${n}`, state: 'UID 123 · ур. 5' });
+  tr.tick(hub(4)); now += 60e3; tr.tick(hub(4)); now += 60e3; tr.tick(hub(2));
+  assert.deepStrictEqual(store.hubLog.map(h => [h.key, h.end - h.start]), [['Лобби #4', 60e3], ['Лобби #2', 0]]);
+  console.log('shinri: история лобби ok');
+}

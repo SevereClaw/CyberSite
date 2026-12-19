@@ -34,3 +34,16 @@ console.log('clips ok');
   require('assert').deepStrictEqual(got.map(c => c.id), ['w']);
   console.log('clips: только вебхуки ok');
 }
+
+// лобби: клип не в матче, но в хабе — подпись «Лобби #N»
+{
+  const c = require('../clips');
+  const t = new Date(2026, 11, 17, 20, 0, 0).getTime(), d = new Date(t), p2 = n => String(n).padStart(2, '0');
+  const name = `Shinri Trial ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} 20-00-00.mp4`;
+  const msgs = [{ id: '5', webhookId: 'h', createdTimestamp: t + 20e3, attachments: [{ id: 'z', name, url: 'u', contentType: 'video/mp4' }] }];
+  const hubs = [{ key: 'Лобби #2', start: t - 30 * 60e3, end: t - 20 * 60e3 }, { key: 'Лобби #4', start: t - 5 * 60e3, end: t + 60e3 }];
+  const [x] = c.fromMessages(msgs, { hubs });
+  assert.deepStrictEqual([x.hub, x.game, x.cat], ['Лобби #4', 'Shinri Trial', 'shinri']);
+  const [y] = c.fromMessages(msgs, { hubs: [] }); assert.strictEqual(y.hub, null);
+  console.log('clips hub ok');
+}

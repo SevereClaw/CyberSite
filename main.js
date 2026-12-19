@@ -24,6 +24,7 @@ const DEFAULTS = {
   ignoreGames: ['Wallpaper Engine'],
   notify: 'dm',
   youtube: '@SevereClaw',
+  anime: '',
   telegram: ['SevereSilence', 'gagavrodi'],
   steam: 'SevereClaw',
   commits: true,

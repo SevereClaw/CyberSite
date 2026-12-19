@@ -8,7 +8,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/guard.test.js && node test/shinri.test.js && node test/roblox.test.js && node test/og.test.js && node test/clips.test.js && node test/extras.test.js && node test/visits.test.js && node test/visitcard.test.js",
+    "test": "node test/guard.test.js && node test/shinri.test.js && node test/roblox.test.js && node test/og.test.js && node test/clips.test.js && node test/anime.test.js && node test/extras.test.js && node test/visits.test.js && node test/visitcard.test.js",
     "dist": "electron-builder --win --publish always"
   },
   "dependencies": {

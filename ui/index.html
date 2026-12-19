@@ -262,6 +262,9 @@ h3::after{content:"";flex:1;height:1px;background:var(--line)}
       <h3>YouTube</h3>
       <div class="fld"><label>Канал на сайте<small>@ник или ID канала. Последние ролики показываются на сайте, проверка раз в 30 минут. <b>off</b> — не показывать</small></label><div class="inp"><input id="youtube" spellcheck="false"></div></div>
 
+      <h3>Аниме</h3>
+      <div class="fld"><label>Список «Смотрю»<small>Ник на Shikimori (или ссылка на профиль) — либо <b>anilist:ник</b> для AniList. На сайте появится блок с аниме, которое сейчас смотришь, с номером серии. Список должен быть открыт. Проверка раз в 30 минут. Пусто — не показывать</small></label><div class="inp"><input id="anime" spellcheck="false" placeholder="ник Shikimori или anilist:ник"></div></div>
+
       <h3>Telegram и Steam</h3>
       <div class="fld"><label>Каналы с клипами MidnightClips<small>Для раздела «Моменты» на сайте: ссылки или ID каналов Discord, куда MidnightClips отправляет клипы из обычных игр. Можно несколько — через запятую или пробел. Боту нужны право «Читать историю сообщений» в этих каналах и галочка «Message Content Intent» на вкладке Bot в Developer Portal</small></label><div class="inp"><input id="clipsChannel" spellcheck="false" placeholder="ID канала, ID второго канала, …"></div></div>
       <div class="fld"><label>Каналы с клипами Shinri Trial<small>Если клипы Shinri MidnightClips отправляет в отдельные каналы — укажи их здесь (ссылки или ID, можно несколько через запятую). На сайте в «Моментах» появятся вкладки «Shinri Trial» и «Другие игры». Права боту — те же, что для канала выше</small></label><div class="inp"><input id="clipsShinriChannel" spellcheck="false" placeholder="ID канала, можно несколько через запятую"></div></div>
@@ -305,7 +308,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt
 function toast(t, bad){ const el=$('toast'); el.textContent=t; el.className='toast on'+(bad?' bad':''); clearTimeout(toast.h); toast.h=setTimeout(()=>el.className='toast',4500); }
 const ST = {online:"в сети", idle:"отошёл", dnd:"не беспокоить", offline:"не в сети"};
 const SRC = { tg:"Telegram", ds:"Discord", yt:"YouTube", steam:"Steam", gh:"GitHub", search:"поиск", direct:"напрямую", other:"другие сайты" };
-const FIELDS = ['youtube','steam','shinriUid','roblox','clipsChannel','clipsShinriChannel','lobbyChannel','inboxChannel','discordToken','guildId','logChannelId','githubToken','discordClientSecret','telegramBotToken','telegramBotName','ownerId'];
+const FIELDS = ['youtube','anime','steam','shinriUid','roblox','clipsChannel','clipsShinriChannel','lobbyChannel','inboxChannel','discordToken','guildId','logChannelId','githubToken','discordClientSecret','telegramBotToken','telegramBotName','ownerId'];
 
 /* куда сообщать о гостях */
 let NOTIFY = 'dm';

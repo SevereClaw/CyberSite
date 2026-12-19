@@ -28,11 +28,18 @@ function shinriAt(t, matches, cur) {
   return { char, charId: (m.ids && char && m.ids[char]) || (char && char === m.char ? m.charId : null) || null, stage, round };
 }
 
+// в каком лобби (хабе) Shinri сидел в момент клипа
+function hubAt(t, hubs) {
+  if (!t || !Array.isArray(hubs)) return null;
+  const h = hubs.slice().reverse().find(x => x && x.key && x.start - 60_000 <= t && t <= (x.end || x.start) + 3 * 60_000);
+  return h ? h.key : null;
+}
+
 // messages — сообщения канала (discord.js Message или объекты REST), новые первыми
 // shinri: true — канал только с клипами Shinri Trial (игра известна заранее)
 // На сайт идут только видео, отправленные вебхуком (MidnightClips); файлы, выложенные людьми руками, пропускаем.
 const fromWebhook = msg => !!(msg && (msg.webhookId || msg.webhook_id));
-function fromMessages(messages, { matches = [], cur = null, limit = 12, shinri = false } = {}) {
+function fromMessages(messages, { matches = [], cur = null, hubs = [], limit = 12, shinri = false } = {}) {
   const out = [];
   for (const msg of messages) {
     if (!fromWebhook(msg)) continue;
@@ -45,8 +52,10 @@ function fromMessages(messages, { matches = [], cur = null, limit = 12, shinri =
       const info = parseName(name, posted);
       const isSh = shinri || /shinri|garry'?s\s*mod|gmod/i.test(info.game || '');
       const sh = isSh || !info.game ? shinriAt(info.time, matches, cur) : null;
+      // не в матче — значит, может быть в лобби
+      const hub = !sh && (isSh || !info.game) ? hubAt(info.time, hubs) : null;
       out.push({ id: String(a.id), url: a.url, proxy: a.proxyURL || a.proxy_url || null, name, size: a.size || 0,
-        w: a.width || null, h: a.height || null, game: isSh || sh ? 'Shinri Trial' : info.game, cat: isSh || sh ? 'shinri' : 'games', kind: info.kind, time: info.time || posted, posted,
+        w: a.width || null, h: a.height || null, game: isSh || sh || hub ? 'Shinri Trial' : info.game, cat: isSh || sh || hub ? 'shinri' : 'games', kind: info.kind, time: info.time || posted, posted, hub,
         char: sh && sh.char || null, charId: sh && sh.charId || null, stage: sh && sh.stage || null, round: sh && sh.round || null,
         msg: String(msg.id), channel: String(msg.channelId || msg.channel_id || '') });
       if (out.length >= limit) return out;
@@ -55,4 +64,4 @@ function fromMessages(messages, { matches = [], cur = null, limit = 12, shinri =
   return out;
 }
 
-module.exports = { parseName, shinriAt, fromMessages, fromWebhook };
+module.exports = { parseName, shinriAt, hubAt, fromMessages, fromWebhook };

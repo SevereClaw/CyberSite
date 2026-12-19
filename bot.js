@@ -12,6 +12,7 @@ const { createRoblox, isRoblox } = require('./roblox');
 const { createOg, renderHtml } = require('./og');
 const visitcard = require('./visitcard');
 const clipsLib = require('./clips');
+const animeLib = require('./anime');
 const extras = require('./extras');
 const visits = require('./visits');
 
@@ -361,7 +362,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const used = new Set(days.flatMap(x => Object.keys(x.games)));
     const art = Object.fromEntries(Object.entries(act.games.art).filter(([k]) => used.has(k)));
     const rbxNames = (act.games.roblox || []).filter(n => used.has(n));
-    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art, roblox: rbxNames }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null, servers: act.shinriServers || null, kills: (act.shinriKills && act.shinriKills.summary) || null }), clips: act.clips || null, youtube: act.youtube || null, telegram: act.telegram || null, tgMediaV: tgMedia.v || null, steam: act.steam || null, commits: act.commits || null, achievements: hide().games ? null : (act.steamAchSum || null), programs: act.programs || null, running: hide().all ? [] : running, year: act.year || null });
+    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art, roblox: rbxNames }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null, servers: act.shinriServers || null, kills: (act.shinriKills && act.shinriKills.summary) || null }), clips: act.clips || null, youtube: act.youtube || null, anime: act.anime || null, telegram: act.telegram || null, tgMediaV: tgMedia.v || null, steam: act.steam || null, commits: act.commits || null, achievements: hide().games ? null : (act.steamAchSum || null), programs: act.programs || null, running: hide().all ? [] : running, year: act.year || null });
   }
   let gameTimer = null;
 
@@ -764,7 +765,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       const shinriCh = clipsShinriIds().includes(id) && !clipsChannelIds().includes(id);
       try {
         const msgs = await readClipChannel(id);
-        all.push(...clipsLib.fromMessages(msgs, { matches: (act.shinri && act.shinri.matches) || [], cur: act.shinri && act.shinri.cur, limit: 12, shinri: shinriCh }));
+        all.push(...clipsLib.fromMessages(msgs, { matches: (act.shinri && act.shinri.matches) || [], cur: act.shinri && act.shinri.cur, hubs: (act.shinri && act.shinri.hubLog) || [], limit: 12, shinri: shinriCh }));
         okAny = true;
       } catch (e) {
         const what = shinriCh ? 'канал с клипами Shinri' : 'канал с клипами';
@@ -902,6 +903,19 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     }
   }
 
+
+  // ---------- аниме «Смотрю»: Shikimori или AniList ----------
+  let animeTimer = null;
+  async function fetchAnime() {
+    const src = animeLib.parseSource(cfg.anime);
+    if (!src) { if (act.anime) { act.anime = null; actDirty = true; schedule(); } return; }
+    try {
+      const { list, url } = await animeLib.fetchList(src, xfetch);
+      const was = JSON.stringify(act.anime && act.anime.list);
+      act.anime = { src: src.src, user: src.user, url, list, checked: Date.now() };
+      if (JSON.stringify(list) !== was) { log(`Аниме (${src.src === 'anilist' ? 'AniList' : 'Shikimori'}): смотрю ${list.length}${list[0] ? ', последнее — «' + list[0].title + '» (' + list[0].ep + ' эп.)' : ''}`); actDirty = true; saveAct(); schedule(); }
+    } catch (e) { log('Аниме: не получилось —', e.message); }
+  }
 
   // ---------- гости ----------
   const VIS_PATH = path.join(dataDir, 'visitors-data.json');
@@ -1541,6 +1555,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     guardTimer = setInterval(() => guard.report(), 5 * 60_000);
     gameTimer = setInterval(gameTick, 60_000); gameTick();
     ytTimer = setInterval(fetchYouTube, 30 * 60_000); setTimeout(fetchYouTube, 8_000);
+    animeTimer = setInterval(fetchAnime, 30 * 60_000); setTimeout(fetchAnime, 10_000);
     tgTimer = setInterval(fetchTelegram, 10 * 60_000); setTimeout(fetchTelegram, 12_000);
     steamTimer = setInterval(fetchSteam, 30 * 60_000); setTimeout(fetchSteam, 16_000);
     steamNowTimer = setInterval(fetchSteamNow, 180_000); setTimeout(fetchSteamNow, 6_000);
@@ -1643,7 +1658,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     clearInterval(hbTimer);
     clearInterval(gameTimer);
     clearInterval(guardTimer);
-    clearInterval(ytTimer);
+    clearInterval(ytTimer); clearInterval(animeTimer);
     clearInterval(tgTimer);
     clearInterval(steamTimer);
     clearInterval(steamNowTimer);

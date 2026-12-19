@@ -119,6 +119,7 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
   store.cur = store.cur || null;
   store.ach = store.ach && typeof store.ach === 'object' ? store.ach : {};
   store.hubs = store.hubs && typeof store.hubs === 'object' ? store.hubs : {};   // лобби: { 'Лобби #4': { min, visits, last } }
+  store.hubLog = Array.isArray(store.hubLog) ? store.hubLog : [];                  // когда в каком лобби сидел: [{ key, start, end }] — для подписи клипов
   // старые записи: убрать ник игрока, который раньше считался персонажем (в лобби трекер пишет ник)
   {
     const clean = o => { if (o && typeof o === 'object') for (const n of Object.keys(o)) if (!isChar(n)) delete o[n]; };
@@ -204,6 +205,9 @@ function createTracker(store, { now = () => Date.now(), log = () => {} } = {}) {
       else { h.visits++; changed = true; log('Shinri: в лобби ' + hk); }
       h.last = t;
       store.hubCur = { key: hk, since: same ? hc.since : t, last: t };
+      const lg = store.hubLog[store.hubLog.length - 1];
+      if (same && lg && lg.key === hk) lg.end = t;
+      else { store.hubLog.push({ key: hk, start: t, end: t }); const old = t - KEEP_DAYS * 864e5; store.hubLog = store.hubLog.filter(x => x.end >= old).slice(-400); }
     } else if (hc && (s || t - hc.last > END_GRACE)) { store.hubCur = null; changed = true; }
     if (!s) { if (c && t - c.last > END_GRACE) finish(c.last, 'статус Shinri пропал'); return flush(); }
     if (s.phase === 'match' || (s.phase === 'results' && c)) {

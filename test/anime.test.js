@@ -1,0 +1,24 @@
+const assert = require('assert');
+const { parseSource, fromShikimori, fromAniList, fetchList } = require('../anime.js');
+assert.deepStrictEqual(parseSource('SevereClaw'), { src: 'shikimori', user: 'SevereClaw' });
+assert.deepStrictEqual(parseSource('https://shikimori.one/SevereClaw/list/anime'), { src: 'shikimori', user: 'SevereClaw' });
+assert.deepStrictEqual(parseSource('anilist:Sev'), { src: 'anilist', user: 'Sev' });
+assert.deepStrictEqual(parseSource('https://anilist.co/user/Sev/animelist'), { src: 'anilist', user: 'Sev' });
+assert.strictEqual(parseSource(''), null); assert.strictEqual(parseSource('off'), null);
+const sh = fromShikimori([
+  { status: 'watching', episodes: 3, score: 0, updated_at: '2026-12-01T10:00:00Z', anime: { name: 'Frieren', russian: 'Фрирен', image: { original: '/system/animes/original/1.jpg' }, url: '/animes/1-frieren', episodes: 28, episodes_aired: 28, status: 'released', kind: 'tv' } },
+  { status: 'watching', episodes: 7, updated_at: '2026-12-10T10:00:00Z', anime: { name: 'X', russian: '', image: { original: '/assets/globals/missing_original.jpg' }, url: '/animes/2-x', episodes: 0, episodes_aired: 9, status: 'ongoing' } },
+]);
+assert.strictEqual(sh.length, 2);
+assert.deepStrictEqual([sh[0].title, sh[0].ep, sh[0].aired, sh[0].ongoing, sh[0].img, sh[0].total], ['X', 7, 9, true, null, null]);
+assert.deepStrictEqual([sh[1].title, sh[1].alt, sh[1].img, sh[1].url, sh[1].total], ['Фрирен', 'Frieren', 'https://shikimori.one/system/animes/original/1.jpg', 'https://shikimori.one/animes/1-frieren', 28]);
+const al = fromAniList({ data: { MediaListCollection: { lists: [{ entries: [
+  { progress: 5, score: 8, updatedAt: 100, media: { title: { romaji: 'Sousou no Frieren', english: 'Frieren', native: '葬送のフリーレン' }, coverImage: { large: 'https://img/x.jpg' }, episodes: 28, status: 'RELEASING', siteUrl: 'https://anilist.co/anime/1', nextAiringEpisode: { episode: 12 } } }] }] } } });
+assert.deepStrictEqual([al[0].title, al[0].ep, al[0].aired, al[0].ongoing, al[0].img, al[0].updated], ['Frieren', 5, 11, true, 'https://img/x.jpg', 100000]);
+(async () => {
+  const calls = [];
+  const fake = async (url) => { calls.push(url); return { ok: true, json: async () => /\/users\/Sev\?/.test(url) ? { id: 42, nickname: 'Sev' } : /rewatching/.test(url) ? [] : [{ status: 'watching', episodes: 1, updated_at: '2026-01-01', anime: { name: 'A', url: '/animes/a', episodes: 12, status: 'released' } }] }; };
+  const r = await fetchList({ src: 'shikimori', user: 'Sev' }, fake);
+  assert.strictEqual(r.list[0].title, 'A'); assert.ok(calls[1].includes('/api/users/42/anime_rates'));
+  console.log('anime ok');
+})().catch(e => { console.error(e); process.exit(1); });
