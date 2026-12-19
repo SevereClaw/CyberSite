@@ -1301,8 +1301,16 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     emit('visit', { text: `${g.name} отметился через ${via}`, avatar: g.avatar, time: Date.now() });
   }
 
+  // гость сам убрал отметку — подтвердив, что это он, тем же входом (Discord/Telegram)
+  function removeGuest(via, id) {
+    const before = vis.guests.length;
+    vis.guests = vis.guests.filter(x => !(x.via === via && x.id === id));
+    if (vis.guests.length === before) return;
+    saveVis(); log(`Гость убрал свою отметку (${via === 'discord' ? 'Discord' : 'Telegram'})`);
+  }
+
   const usedCodes = new Set();
-  async function onDiscordLogin(code) {
+  async function onDiscordLogin(code, remove = false) {
     if (!cfg.discordClientSecret || typeof code !== 'string' || code.length > 100 || usedCodes.has(code)) return;
     usedCodes.add(code);
     try {
@@ -1317,13 +1325,14 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       if (!tok.access_token) return log('Discord-отметка не прошла:', JSON.stringify(tok).slice(0, 200));
       const u = await (await fetch('https://discord.com/api/v10/users/@me', { signal: AbortSignal.timeout(15_000), headers: { Authorization: `Bearer ${tok.access_token}` } })).json();
       if (!u.id) return;
+      if (remove) return removeGuest('discord', String(u.id));
       addGuest({ via: 'discord', id: u.id, name: cleanLine(u.global_name, 60) || u.username, handle: '@' + u.username,
         avatar: u.avatar ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=128` : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(u.id) >> 22n) % 6n)}.png`,
         url: `https://discord.com/users/${u.id}`, time: Date.now() });
     } catch (e) { log('Discord-отметка: ошибка', e.message); }
   }
 
-  function onTelegramLogin(user) {
+  function onTelegramLogin(user, remove = false) {
     if (!cfg.telegramBotToken || !user || typeof user !== 'object' || !user.hash) return;
     const { hash, ...data } = user;
     const check = Object.keys(data).sort().map(k => `${k}=${data[k]}`).join('\n');
@@ -1331,6 +1340,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const hmac = crypto.createHmac('sha256', secret).update(check).digest('hex');
     if (hmac !== hash) return log('Telegram-отметка с неверной подписью, пропускаю');
     if (Date.now() / 1000 - Number(data.auth_date) > 86400) return log('Telegram-отметка устарела, пропускаю');
+    if (remove) return removeGuest('telegram', String(data.id));
     const name = cleanLine([data.first_name, data.last_name].filter(Boolean).join(' '), 60) || data.username || 'Гость';
     addGuest({ via: 'telegram', id: String(data.id), name, handle: data.username ? '@' + data.username : '',
       avatar: data.photo_url || null, url: data.username ? `https://t.me/${data.username}` : null, time: Date.now() });
@@ -1354,9 +1364,10 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     else if (m.t === 'who') onWho(m);
     else if (m.t === 'review') onReview(m);
     else if (m.t === 'ask') onAsk(m);
-    else if (m.t === 'login' && (m.via === 'discord' || m.via === 'telegram')) {
+    else if ((m.t === 'login' || m.t === 'logout') && (m.via === 'discord' || m.via === 'telegram')) {
       if (!guard.allow('login')) return;
-      if (m.via === 'discord') onDiscordLogin(m.code); else onTelegramLogin(m.user);
+      const rm = m.t === 'logout';
+      if (m.via === 'discord') onDiscordLogin(m.code, rm); else onTelegramLogin(m.user, rm);
     }
   }
 
