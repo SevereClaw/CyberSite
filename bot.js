@@ -13,6 +13,7 @@ const { createOg, renderHtml } = require('./og');
 const visitcard = require('./visitcard');
 const clipsLib = require('./clips');
 const animeLib = require('./anime');
+const watching = require('./watching');
 const nowPlaying = require('./nowplaying');
 const extras = require('./extras');
 const visits = require('./visits');
@@ -990,12 +991,18 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
 
 
   // ---------- аниме «Смотрю»: Shikimori или AniList ----------
-  let animeTimer = null;
+  // плюс то, что смотрю на сайтах с аниме: серии оттуда пишет Music → Discord (watching.js)
+  let animeTimer = null, watchTimer = null, watchSeen = watching.mtime(), seenEps = [];
+  function watchTick() {                                   // засчитана новая серия — не ждём полчаса
+    const m = watching.mtime();
+    if (m && m !== watchSeen && !hide().all){ watchSeen = m; fetchAnime(); }
+  }
   async function fetchAnime() {
     const src = animeLib.parseSource(cfg.anime);
     if (!src) { if (act.anime) { act.anime = null; actDirty = true; schedule(); } return; }
+    if (!hide().all) seenEps = watching.readWatching();    // невидимка — новое на сайт не уходит
     try {
-      const r = await animeLib.fetchList(src, xfetch), list = r.list;
+      const r = await animeLib.fetchList(src, xfetch, seenEps), list = r.list;
       const was = act.anime && JSON.stringify([act.anime.list, act.anime.done, act.anime.stats]);
       act.anime = Object.assign({ src: src.src, user: src.user, checked: Date.now() }, r);
       if (JSON.stringify([r.list, r.done, r.stats]) !== was) { log(`Аниме (${src.src === 'anilist' ? 'AniList' : 'Shikimori'}): смотрю ${list.length}, просмотрено ${r.stats.completed}, ≈${r.stats.hours} ч${list[0] ? '; последнее — «' + list[0].title + '» (' + list[0].ep + ' эп.)' : ''}`); actDirty = true; saveAct(); schedule(); }
@@ -1683,7 +1690,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     guardTimer = setInterval(() => guard.report(), 5 * 60_000);
     gameTimer = setInterval(gameTick, 60_000); gameTick();
     ytTimer = setInterval(fetchYouTube, 30 * 60_000); setTimeout(fetchYouTube, 8_000);
-    animeTimer = setInterval(fetchAnime, 30 * 60_000); setTimeout(fetchAnime, 10_000);
+    animeTimer = setInterval(fetchAnime, 30 * 60_000); setTimeout(fetchAnime, 10_000); watchTimer = setInterval(watchTick, 60_000);
     tgTimer = setInterval(fetchTelegram, 10 * 60_000); setTimeout(fetchTelegram, 12_000);
     steamTimer = setInterval(fetchSteam, 30 * 60_000); setTimeout(fetchSteam, 16_000);
     steamNowTimer = setInterval(fetchSteamNow, 180_000); setTimeout(fetchSteamNow, 6_000);
@@ -1786,7 +1793,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     clearInterval(hbTimer);
     clearInterval(gameTimer);
     clearInterval(guardTimer);
-    clearInterval(ytTimer); clearInterval(animeTimer);
+    clearInterval(ytTimer); clearInterval(animeTimer); clearInterval(watchTimer);
     clearInterval(tgTimer);
     clearInterval(steamTimer);
     clearInterval(steamNowTimer);

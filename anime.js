@@ -1,6 +1,7 @@
 // Аниме для сайта: «Смотрю» и «Просмотрено» со статистикой — из открытого профиля Shikimori или AniList (без ключей).
 // В настройках: ник Shikimori, ссылка на профиль, или «anilist:ник» / ссылка anilist.co/user/ник.
 'use strict';
+const watching = require('./watching');
 
 // Shikimori переезжал (shikimori.one → shikimori.io): адрес берём из ссылки в настройках, иначе — по порядку отсюда
 const SHIKI_HOSTS = ['https://shikimori.io', 'https://shikimori.one'];
@@ -23,7 +24,7 @@ const abs = u => !u ? null : /^https?:/.test(u) ? u : SHIKI + (u.startsWith('/')
 // одна запись Shikimori (/api/users/:id/anime_rates) → общий вид
 function shikiEntry(r) {
   const a = r.anime || {}, img = a.image && (a.image.original || a.image.preview);
-  return { status: r.status || 'watching', title: a.russian || a.name || '', alt: a.russian && a.name && a.russian !== a.name ? a.name : null,
+  return { id: +a.id || null, status: r.status || 'watching', title: a.russian || a.name || '', alt: a.russian && a.name && a.russian !== a.name ? a.name : null,
     img: img && !/missing/.test(img) ? abs(img) : null, url: abs(a.url), ep: +r.episodes || 0,
     total: +a.episodes || null, aired: a.status === 'ongoing' ? (+a.episodes_aired || null) : null,
     ongoing: a.status === 'ongoing', score: +r.score || null, kind: a.kind || null, dur: null,
@@ -33,7 +34,7 @@ function shikiEntry(r) {
 const AL_STATUS = { CURRENT: 'watching', REPEATING: 'rewatching', COMPLETED: 'completed', PLANNING: 'planned', PAUSED: 'on_hold', DROPPED: 'dropped' };
 function alEntry(e) {
   const m = e.media || {}, t = m.title || {}, next = m.nextAiringEpisode && m.nextAiringEpisode.episode;
-  return { status: AL_STATUS[e.status] || 'watching', title: t.english || t.romaji || t.native || '', alt: t.native || null,
+  return { id: +m.idMal || null, status: AL_STATUS[e.status] || 'watching', title: t.english || t.romaji || t.native || '', alt: t.native || null,
     img: (m.coverImage && (m.coverImage.large || m.coverImage.medium)) || null, url: m.siteUrl || null, ep: +e.progress || 0,
     total: +m.episodes || null, aired: next ? next - 1 : null, ongoing: m.status === 'RELEASING', score: +e.score || null,
     kind: m.format ? String(m.format).toLowerCase() : null, dur: +m.duration || null, year: +m.seasonYear || null,
@@ -68,7 +69,7 @@ function summarize(all, { watchingMax = 12, doneMax = 80, allMax = 400 } = {}) {
   };
   const slim = x => ({ title: x.title, alt: x.alt, img: x.img, url: x.url, ep: x.total || x.ep || null, score: x.score, kind: x.kind, year: x.year, updated: x.updated });
   return {
-    list: watching.slice(0, watchingMax).map(({ status, dur, year, ...x }) => x),
+    list: watching.slice(0, watchingMax).map(({ id, status, dur, year, ...x }) => x),
     done: done.slice().sort(recent).slice(0, doneMax).map(slim),
     // весь список со статусами — для панели на сайте (просмотрено / брошено / …)
     all: es.slice().sort(recent).slice(0, allMax).map(x => ({ title: x.title, alt: x.alt, img: x.img, url: x.url, st: ST_SHORT[x.status] || 'w',
@@ -87,18 +88,26 @@ const fromShikimori = (rates, limit = 12) => summarize((Array.isArray(rates) ? r
 const fromAniList = (json, limit = 12) => summarize(alEntries(json), { watchingMax: limit }).list;
 
 const AL_QUERY = `query($u:String){MediaListCollection(userName:$u,type:ANIME){lists{entries{status progress score(format:POINT_10) updatedAt
-  media{title{romaji english native} coverImage{large} episodes duration seasonYear status format siteUrl nextAiringEpisode{episode}}}}}}`;
+  media{idMal title{romaji english native} coverImage{large} episodes duration seasonYear status format siteUrl nextAiringEpisode{episode}}}}}}`;
 
-async function fetchList(source, fetchFn = fetch) {
+// seen — серии, которые я смотрел на сайтах (watching.js); они дополняют список
+const infoCache = new Map();
+async function fetchList(source, fetchFn = fetch, seen = []) {
   const T = { signal: AbortSignal.timeout(30_000) };
+  const H = Object.assign({ headers: { 'User-Agent': UA, Accept: 'application/json' } }, T);
+  // сведения об аниме, которого нет в списке, — с Shikimori (и когда сам список на AniList)
+  const getJson = async p => { const r = await fetchFn(SHIKI + p, Object.assign({}, H, { signal: AbortSignal.timeout(20_000) }));
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error('Shikimori ответил ' + r.status);
+    return r.json(); };
+  const withSeen = es => seen.length ? watching.merge(es, seen, { getJson, toEntry: a => shikiEntry({ anime: a }), cache: infoCache, pause: 700 }) : es;
   if (source.src === 'anilist') {
     const r = await fetchFn('https://graphql.anilist.co', Object.assign({ method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ query: AL_QUERY, variables: { u: source.user } }) }, T));
     if (!r.ok) throw new Error('AniList ответил ' + r.status + (r.status === 404 ? ' — нет такого пользователя или список скрыт' : ''));
     const url = 'https://anilist.co/user/' + encodeURIComponent(source.user) + '/animelist';
-    return Object.assign(summarize(alEntries(await r.json())), { url, doneUrl: url + '/Completed', profile: 'https://anilist.co/user/' + encodeURIComponent(source.user) });
+    return Object.assign(summarize(await withSeen(alEntries(await r.json()))), { url, doneUrl: url + '/Completed', profile: 'https://anilist.co/user/' + encodeURIComponent(source.user) });
   }
-  const H = Object.assign({ headers: { 'User-Agent': UA, Accept: 'application/json' } }, T);
   // адрес из ссылки — первым, потом известные; 404 «нет ника» — окончательный ответ, сеть/5xx — пробуем следующий
   let user = null, why = '';
   for (const host of [...new Set([source.host, ...SHIKI_HOSTS].filter(Boolean))]) {
@@ -115,7 +124,7 @@ async function fetchList(source, fetchFn = fetch) {
   if (!r.ok) throw new Error('Shikimori ответил ' + r.status + ' на список');
   const rates = (await r.json()).filter(x => x && x.anime);
   const nick = encodeURIComponent(user.nickname || source.user);
-  return Object.assign(summarize(rates.map(shikiEntry)), { url: `${SHIKI}/${nick}/list/anime/mylist/watching,rewatching`, doneUrl: `${SHIKI}/${nick}/list/anime/mylist/completed`, profile: `${SHIKI}/${nick}` });
+  return Object.assign(summarize(await withSeen(rates.map(shikiEntry))), { url: `${SHIKI}/${nick}/list/anime/mylist/watching,rewatching`, doneUrl: `${SHIKI}/${nick}/list/anime/mylist/completed`, profile: `${SHIKI}/${nick}` });
 }
 
 module.exports = { parseSource, fromShikimori, fromAniList, summarize, shikiEntry, alEntry, fetchList };
