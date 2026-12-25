@@ -879,6 +879,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     try {
       if (!ghLogin) ghLogin = (await gh('GET', '/user')).login;
       const skip = new Set((cfg.commitsExclude || ['CyberSite']).map(x => String(x).toLowerCase()));
+      skip.add(`${ghLogin}.github.io`.toLowerCase());          // сам сайт: про него — Update log
       const repos = (await gh('GET', `/users/${ghLogin}/repos?per_page=100&sort=pushed&type=owner`))
         .filter(r => !r.private && !r.fork && !skip.has(r.name.toLowerCase()))
         .filter(r => Date.now() - Date.parse(r.pushed_at) < 30 * 864e5)
