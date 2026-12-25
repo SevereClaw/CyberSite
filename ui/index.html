@@ -275,6 +275,10 @@ h3::after{content:"";flex:1;height:1px;background:var(--line)}
       <div class="fld"><label>Каналы Telegram<small>Публичные каналы, по одному в строке (@ник или ссылка t.me/…). На сайте — последний пост каждого. Проверка раз в 20 минут. Каналы по приглашению не видны</small></label><div class="inp"><textarea id="telegram" spellcheck="false" style="min-height:70px"></textarea></div></div>
       <div class="fld"><label>Профиль Steam<small>Ник из ссылки steamcommunity.com/id/<b>ник</b> или 17-значный ID. Профиль и «Игровая информация» должны быть открыты. <b>off</b> — не показывать</small></label><div class="inp"><input id="steam" spellcheck="false"></div></div>
 
+      <h3>Скриншоты из LunaShot</h3>
+      <label class="tg"><input type="checkbox" id="shotsOn"><span></span>Показывать на сайте снимки, отправленные из LunaShot</label>
+      <p style="margin:8px 0 0;font-size:12.5px;line-height:1.5;color:var(--dim)">В LunaShot нажми <b>S</b>, пока выбираешь область, — снимок попадёт в «Моменты». Остальные снимки на сайт не уходят. Снимки лежат в папке «Изображения\Lunashot\На сайт»: удали файл — исчезнет и с сайта.</p>
+
       <h3>Лента изменений</h3>
       <label class="tg"><input type="checkbox" id="commitsOn"><span></span>Показывать на сайте последние коммиты</label>
       <div class="fld"><label>Не показывать репозитории<small>По одному в строке. Приватные не показываются никогда</small></label><div class="inp"><textarea id="commitsExclude" spellcheck="false" style="min-height:60px"></textarea></div></div>
@@ -339,6 +343,7 @@ function fill(c){
   $('startHidden').checked = CFG.startHidden !== false;
   $('autoUpdate').checked = CFG.autoUpdate !== false;
   $('ignoreGames').value = (CFG.ignoreGames || []).join('\n');
+  $('shotsOn').checked = CFG.shots !== false;
   $('commitsOn').checked = CFG.commits !== false;
   $('commitsExclude').value = (CFG.commitsExclude || ['CyberSite']).join('\n');
   $('telegram').value = (Array.isArray(CFG.telegram) ? CFG.telegram : String(CFG.telegram || '').split(/[\s,]+/)).filter(Boolean).join('\n');
@@ -350,6 +355,7 @@ function collect(){
   c.autostart = $('autostart').checked; c.startHidden = $('startHidden').checked; c.autoUpdate = $('autoUpdate').checked;
   c.notify = NOTIFY;
   c.telegram = $('telegram').value.split(/[\s,]+/).map(x => x.trim()).filter(Boolean);
+  c.shots = $('shotsOn').checked;
   c.commits = $('commitsOn').checked;
   c.commitsExclude = $('commitsExclude').value.split('\n').map(x => x.trim()).filter(Boolean);
   c.ignoreGames = $('ignoreGames').value.split('\n').map(x => x.trim()).filter(Boolean);

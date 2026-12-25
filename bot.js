@@ -12,6 +12,7 @@ const { createRoblox, isRoblox } = require('./roblox');
 const { createOg, renderHtml } = require('./og');
 const visitcard = require('./visitcard');
 const clipsLib = require('./clips');
+const shotsLib = require('./shots');
 const animeLib = require('./anime');
 const watching = require('./watching');
 const nowPlaying = require('./nowplaying');
@@ -346,6 +347,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       artTried.set(g, { at: now, n: t.n + 1 }); artCache.delete(g); lookupArt(g);
     }
   }
+  let gamesNow = [];                       // во что играю прямо сейчас
   function gameTick() {
     const now = Date.now();
     const delta = act.lastTick ? Math.min(now - act.lastTick, 120_000) : 0;
@@ -359,6 +361,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
         act.games.roblox = [...new Set([rn, ...(act.games.roblox || [])])].slice(0, 40); } }
     // Shinri Trial — режим Garry's Mod: когда трекер ставит свой статус, это одна игра, а не две
     if (games.some(g => /shinri/i.test(g))) { for (let i = games.length - 1; i >= 0; i--) if (/garry'?s\s*mod|^gmod$/i.test(games[i])) games.splice(i, 1); }
+    gamesNow = games;
     const d = new Date().toLocaleDateString('sv-SE');
     if (games.length && delta) {
       extras.bumpYear(act.year, d, delta / 60_000);   // за год — минуты «в игре», без суммы параллельных игр
@@ -386,7 +389,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const used = new Set(days.flatMap(x => Object.keys(x.games)));
     const art = Object.fromEntries(Object.entries(act.games.art).filter(([k]) => used.has(k)));
     const rbxNames = (act.games.roblox || []).filter(n => used.has(n));
-    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art, roblox: rbxNames }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null, servers: act.shinriServers || null, kills: (act.shinriKills && act.shinriKills.summary) || null }), clips: act.clips || null, youtube: act.youtube || null, anime: act.anime || null, telegram: act.telegram || null, tgMediaV: tgMedia.v || null, steam: act.steam || null, commits: act.commits || null, achievements: hide().games ? null : (act.steamAchSum || null), programs: act.programs || null, running: hide().all ? [] : running, year: act.year || null });
+    return JSON.stringify({ updated: Date.now(), music: { day: act.music.day, tracks: act.music.tracks.map(({ key, ...t }) => t) }, games: { days, art, roblox: rbxNames }, shinri: Object.assign(shTracker.siteData(), { profile: act.shinriProfile || null, servers: act.shinriServers || null, kills: (act.shinriKills && act.shinriKills.summary) || null }), clips: act.clips || null, shots: cfg.shots === false ? null : shots.siteData(), youtube: act.youtube || null, anime: act.anime || null, telegram: act.telegram || null, tgMediaV: tgMedia.v || null, steam: act.steam || null, commits: act.commits || null, achievements: hide().games ? null : (act.steamAchSum || null), programs: act.programs || null, running: hide().all ? [] : running, year: act.year || null });
   }
   let gameTimer = null;
 
@@ -814,6 +817,33 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   // «живое» превью ссылки на сайт (og.jpg в репозитории сайта)
   act.og = act.og || {};
   const ogLive = createOg({ cfg, gh: (m, u, b) => gh(m, u, b), log, shinri, store: act.og, save: () => saveAct() });
+  // ---------- «Моменты»: скриншоты, отправленные на сайт из LunaShot ----------
+  let shotsTimer = null, shotsNote = '';
+  const SHOTS_PATH = path.join(dataDir, 'shots-data.json');
+  let shotStore = {};
+  try { shotStore = JSON.parse(fs.readFileSync(SHOTS_PATH, 'utf8')) || {}; } catch (e) {}
+  // что было на экране: матч Shinri — по его хронике, другая игра — если снимок только что сделан
+  function aboutShot(t) {
+    if (hide().all || hide().games) return {};
+    const sh = clipsLib.shinriAt(t, (act.shinri && act.shinri.matches) || [], act.shinri && act.shinri.cur);
+    if (sh) return { game: 'Shinri Trial', char: sh.char || null, charId: sh.charId || null };
+    return Date.now() - t < 3 * 60_000 && gamesNow[0] ? { game: gamesNow[0] } : {};
+  }
+  const shots = shotsLib.createShots({
+    dir: cfg.shotsDir || undefined, gh, store: shotStore, about: aboutShot, log,
+    render: buf => { const { nativeImage } = require('electron'); return shotsLib.render(buf, nativeImage); },
+    save: () => { try { fs.writeFileSync(SHOTS_PATH, JSON.stringify(shotStore)); } catch (e) { log('Скриншоты: не сохранил список —', e.message); } },
+  });
+  async function syncShots() {
+    if (cfg.shots === false || stopped || Date.now() < nextAllowed) return;
+    try {
+      if (await shots.sync({ paused: !!hide().all })) { actDirty = true; schedule(); }
+      shotsNote = '';
+    } catch (e) {
+      if (e.rateLimitUntil) nextAllowed = Math.max(nextAllowed, e.rateLimitUntil);
+      if (e.message !== shotsNote) { shotsNote = e.message; log('Скриншоты:', e.message); }
+    }
+  }
   // ---------- «Моменты»: клипы MidnightClips из канала Discord ----------
   let clipsTimer = null, clipsNote = '';
   // ID канала: просто число, <#канал> или ссылка discord.com/channels/<сервер>/<канал>[/<сообщение>] — берём именно канал
@@ -1695,6 +1725,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     tgTimer = setInterval(fetchTelegram, 10 * 60_000); setTimeout(fetchTelegram, 12_000);
     steamTimer = setInterval(fetchSteam, 30 * 60_000); setTimeout(fetchSteam, 16_000);
     steamNowTimer = setInterval(fetchSteamNow, 180_000); setTimeout(fetchSteamNow, 6_000);
+    shotsTimer = setInterval(syncShots, 20_000); setTimeout(syncShots, 8_000);
     commitsTimer = setInterval(fetchCommits, 20 * 60_000); setTimeout(fetchCommits, 20_000);
     shinriTimer = setInterval(() => { fetchShinriProfile(); fetchShinriServers(); fetchShinriKills(); }, 20 * 60_000); setTimeout(fetchShinriProfile, 24_000); setTimeout(fetchShinriServers, 30_000); setTimeout(fetchShinriKills, 45_000);
     clipsTimer = setInterval(fetchClips, 10 * 60_000); setTimeout(fetchClips, 10_000); setTimeout(backfillHubs, 6_000);
@@ -1798,7 +1829,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     clearInterval(tgTimer);
     clearInterval(steamTimer);
     clearInterval(steamNowTimer);
-    clearInterval(commitsTimer); clearInterval(shinriTimer); clearInterval(clipsTimer); clearInterval(progTimer); clearInterval(runTimer); clearInterval(inboxTimer);
+    clearInterval(shotsTimer); clearInterval(commitsTimer); clearInterval(shinriTimer); clearInterval(clipsTimer); clearInterval(progTimer); clearInterval(runTimer); clearInterval(inboxTimer);
     try { gameTick(); } catch (e) {}
     clearTimeout(timer);
     if (ntfyAbort) ntfyAbort.abort();

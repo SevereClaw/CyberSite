@@ -28,6 +28,7 @@ const DEFAULTS = {
   telegram: ['SevereSilence', 'gagavrodi'],
   steam: 'SevereClaw',
   commits: true,
+  shots: true,
   commitsExclude: ['CyberSite'],
   gameArt: {}, ntfyTopic: 'sc-site-u1bacv0rngvi2x', siteUrl: 'https://severeclaw.github.io/', gistId: '',
   autostart: true, startHidden: true, autoUpdate: true,
