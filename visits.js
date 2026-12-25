@@ -19,7 +19,7 @@ const SRC_FROM = { tg: 'из Telegram', ds: 'из Discord', vk: 'из VK', tt: '
 const DEV_OK = ['Android', 'iOS', 'Windows', 'Mac', 'Linux', '?'];
 const BR_OK = ['Chrome', 'Firefox', 'Safari', 'Edge', 'Opera', 'Яндекс', 'Samsung', 'Telegram', 'Discord', 'VK', 'Steam', '?'];
 const SECTIONS = { now: 'Сейчас', moments: 'Моменты', links: 'Связь', qa: 'Вопросы', youtube: 'YouTube', tiktok: 'TikTok',
-  telegram: 'Telegram', friends: 'Друзья', guests: 'Гости', changes: 'Изменения', projects: 'Проекты' };
+  telegram: 'Telegram', friends: 'Друзья', guests: 'Гости', changes: 'Изменения', projects: 'Проекты', shinri: 'Shinri', anime: 'Аниме', secrets: 'Секреты' };
 const WHO = { friend: { ru: 'Друг', emo: '🫂' }, acq: { ru: 'Знакомый', emo: '🤝' }, stranger: { ru: 'Незнакомец', emo: '👤' } };
 
 // Откуда гость (страна и город по IP — определяет сам сайт). Только названия, без IP.
@@ -55,7 +55,7 @@ function cleanVisit(m) {
 }
 // Что гость делал на сайте (присылается при уходе со страницы).
 function cleanLeave(m) {
-  const secs = [...new Set((Array.isArray(m.seen) ? m.seen : []).map(String).filter(s => SECTIONS[s]))].slice(0, 12);
+  const secs = [...new Set((Array.isArray(m.seen) ? m.seen : []).map(String).filter(s => SECTIONS[s]))].slice(0, 14);
   const clicks = (Array.isArray(m.clicks) ? m.clicks : []).map(c => cleanLine(c, 48)).filter(Boolean).slice(0, 8);
   const dur = Math.max(0, Math.min(6 * 3600_000, Math.round(+m.dur || 0)));
   return { secs, clicks, dur, depth: Math.max(0, Math.min(100, Math.round(+m.depth || 0))) };
