@@ -22,6 +22,8 @@ assert.ok(!first.description.includes('`'));
 // уход
 const l = v.cleanLeave({ dur: 192000, seen: ['now', 'projects', 'now', 'hack'], clicks: ['Скачать MidnightClips', 'Telegram @SevereSilence'], depth: 73.4 });
 assert.deepStrictEqual(l.secs, ['now', 'projects']);
+assert.strictEqual(v.SECTIONS.updates, 'Update log');
+assert.deepStrictEqual(v.cleanLeave({ seen: Object.keys(v.SECTIONS) }).secs, Object.keys(v.SECTIONS));   // посмотрел всё — ни один раздел не теряется
 e = v.withLeave(e, l);
 const f2 = Object.fromEntries(e.fields.map(x => [x.name, x.value]));
 assert.strictEqual(f2['⏱ На сайте'], '3 мин 12 с · долистал до 73%');
