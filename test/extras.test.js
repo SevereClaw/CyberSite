@@ -63,3 +63,17 @@ console.log('extras ok');
   assert.deepStrictEqual(x.matchRunning(procs, repos, [], nekoOpen), ['NekoBoxP3R', 'MidnightClips']);
   console.log('extras: окно или трей ok');
 }
+
+// MidnightClips — программа записи, а не игра: не считается и убирается из накопленного
+{
+  assert.deepStrictEqual(['MidnightClips', 'Midnight Clips', 'Shinri Tracker', 'Midnight Club', undefined].map(x.isTool), [true, true, false, false, false]);
+  const games = { days: { '2026-12-19': { 'Shinri Tracker': 330, MidnightClips: 120, 'Dying Light 2': 97 }, '2026-12-20': { 'Portal 2': 37 },
+    '2026-12-21': { MidnightClips: 173, 'Shinri Tracker': 25, Strinova: 31 }, '2026-12-22': { MidnightClips: 60 } } };
+  const year = { '2026-12-10': 500, '2026-12-19': 400, '2026-12-20': 37, '2026-12-21': 173, '2026-12-22': 60 };
+  assert.strictEqual(x.dropTools(games, year), true);
+  assert.deepStrictEqual(games.days, { '2026-12-19': { 'Shinri Tracker': 330, 'Dying Light 2': 97 }, '2026-12-20': { 'Portal 2': 37 }, '2026-12-21': { 'Shinri Tracker': 25, Strinova: 31 }, '2026-12-22': {} });
+  assert.deepStrictEqual(year, { '2026-12-10': 500, '2026-12-19': 400, '2026-12-20': 37, '2026-12-21': 56 });
+  assert.strictEqual(x.dropTools(games, year), false);          // второй раз ничего не меняет
+  assert.strictEqual(x.dropTools({}, undefined), false);
+  console.log('extras: MidnightClips не игра ok');
+}

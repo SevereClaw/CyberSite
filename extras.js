@@ -127,5 +127,21 @@ function seedYear(year, days) {
   return year;
 }
 
-module.exports = { parseAchievements, achievementsSummary, releaseSummary, cleanNotes, readmeBlurb,
+// ---------- не игры: программы, которые Discord показывает как «Играет» (запись клипов идёт поверх любой игры) ----------
+const isTool = name => /^midnight\s*clips$/i.test(String(name || '').trim());
+// Убирает их из уже накопленного: из игр по дням — совсем, а день в карте за год ужимает до суммы настоящих игр
+// (больше неё в играх быть не могло). Дни старше games.days не трогает: по ним разбивки уже нет.
+function dropTools(games, year) {
+  let changed = false;
+  for (const [d, day] of Object.entries((games && games.days) || {})) {
+    const tools = Object.keys(day).filter(isTool);
+    if (!tools.length) continue;
+    tools.forEach(t => delete day[t]); changed = true;
+    const real = Math.round(Object.values(day).reduce((s, m) => s + m, 0) * 10) / 10;
+    if (year && year[d] > real) { if (real > 0) year[d] = real; else delete year[d]; }
+  }
+  return changed;
+}
+
+module.exports = { isTool, dropTools, parseAchievements, achievementsSummary, releaseSummary, cleanNotes, readmeBlurb,
   parseTasklist, parseWindowed, matchRunning, normName, RUN_ALIASES, TRAY_APPS, bumpYear, seedYear };

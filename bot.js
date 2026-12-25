@@ -218,6 +218,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   const ACT_PATH = path.join(dataDir, 'activity-data.json');
   let act = { music: { day: '', tracks: [] }, games: { days: {}, art: {} }, lastTick: 0 };
   try { act = Object.assign(act, JSON.parse(fs.readFileSync(ACT_PATH, 'utf8'))); } catch (e) {}
+  extras.dropTools(act.games, act.year);                                // MidnightClips — не игра: чистим и то, что уже насчитано
   act.year = extras.seedYear(act.year, act.games && act.games.days);   // карта активности за год
   let actDirty = true, lastTrackKey = '', tickN = 0, lastGamesKey = '';
   const saveAct = () => { try { fs.writeFileSync(ACT_PATH, JSON.stringify(act)); } catch (e) {} };
@@ -349,7 +350,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     const delta = act.lastTick ? Math.min(now - act.lastTick, 120_000) : 0;
     act.lastTick = now;
     const m = guild && guild.members.cache.get(cfg.ownerId);
-    const games = (hide().all || hide().games) ? [] : (m && m.presence ? m.presence.activities : []).filter(a => a.type === 0 && !isIgnored(a) && !isVpn(a)).map(a => a.name);
+    const games = (hide().all || hide().games) ? [] : (m && m.presence ? m.presence.activities : []).filter(a => a.type === 0 && !isIgnored(a) && !isVpn(a) && !extras.isTool(a.name)).map(a => a.name);
     { const sa = steamActivity(); if (sa && !games.some(g => g.toLowerCase() === sa.name.toLowerCase())) games.unshift(sa.name); }
     { const running = games.some(g => /^roblox$/i.test(g)); pollRoblox(running);
       const rn = rbx.gameName();
