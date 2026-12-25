@@ -94,20 +94,29 @@ html,body{width:1200px;height:630px;overflow:hidden;background:#05070d;color:#e8
 
 // Рисует HTML скрытым окном Electron. Ждёт загрузки картинок и шрифтов (не дольше 8 с).
 // height: 'auto' — высота по содержимому (не больше maxH). Возвращает nativeImage.
-async function renderHtml(doc, width, height, maxH = 1600) {
-  const { BrowserWindow } = require('electron');
-  const h0 = height === 'auto' ? maxH : height;
-  const w = new BrowserWindow({ width, height: h0, show: false, frame: false, useContentSize: true,
+// Размер страницы задаётся через протокол отладки, а не окном: окно выше экрана Windows обрезает,
+// и длинная карточка гостя получалась без низа и растянутой.
+async function renderHtml(doc, width, height, maxH = 2400) {
+  const { BrowserWindow, nativeImage } = require('electron');
+  const w = new BrowserWindow({ width, height: Math.min(600, height === 'auto' ? 600 : height), show: false, frame: false, useContentSize: true,
     webPreferences: { offscreen: true, javascript: true, sandbox: true, contextIsolation: true } });
+  const dbg = w.webContents.debugger;
+  const size = h => dbg.sendCommand('Emulation.setDeviceMetricsOverride', { width, height: h, deviceScaleFactor: 1, mobile: false });
   try {
     await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(doc));
+    dbg.attach('1.3');
+    await size(height === 'auto' ? 600 : height);
     const h = await w.webContents.executeJavaScript(`Promise.race([
       Promise.all([document.fonts.ready, ...[...document.images].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; }))]),
       new Promise(r => setTimeout(r, 8000))]).then(() => new Promise(r => setTimeout(r, 300))).then(() => Math.ceil(document.body.getBoundingClientRect().height))`);
-    const hh = height === 'auto' ? Math.max(100, Math.min(maxH, h || h0)) : height;
-    const img = await w.webContents.capturePage({ x: 0, y: 0, width, height: hh });
-    return img.resize({ width, height: hh });
-  } finally { w.destroy(); }
+    const hh = height === 'auto' ? Math.max(100, Math.min(maxH, h || 600)) : height;
+    await size(hh);
+    const { data } = await dbg.sendCommand('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height: hh, scale: 1 } });
+    const img = nativeImage.createFromBuffer(Buffer.from(data, 'base64')), got = img.getSize();
+    // лучше обычная текстовая карточка, чем кривая картинка
+    if (Math.abs(got.width / got.height - width / hh) > 0.01) throw new Error(`снимок ${got.width}×${got.height} вместо ${width}×${hh}`);
+    return got.width === width ? img : img.resize({ width, height: hh });
+  } finally { try { dbg.detach(); } catch (e) {} w.destroy(); }
 }
 async function render(sc) { return (await renderHtml(html(sc), 1200, 630)).toJPEG(86); }
 
