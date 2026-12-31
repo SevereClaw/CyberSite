@@ -9,7 +9,7 @@ const { Client, GatewayIntentBits, Events, ChannelType, PermissionFlagsBits, Emb
 const { createGuard, cleanLine, cleanText, fingerprint } = require('./guard');
 const shinri = require('./shinri');
 const { createRoblox, isRoblox } = require('./roblox');
-const { createOg, renderHtml } = require('./og');
+const { createOg, renderHtml: electronRenderHtml } = require('./og');
 const visitcard = require('./visitcard');
 const clipsLib = require('./clips');
 const shotsLib = require('./shots');
@@ -38,7 +38,10 @@ function checkConfig(cfg) {
   return null;
 }
 
-function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, restart = () => {} }) {
+// Без окна (server/index.js) вместо Electron картинки делает server/render.js: { renderHtml, shrink }.
+// local: false — бот не на компьютере: снимков LunaShot, плеера, аниме-сайтов и запущенных программ рядом нет.
+function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, restart = () => {}, local = true, images = null }) {
+  const renderHtml = images ? images.renderHtml : electronRenderHtml;
   let stopped = false, hbTimer = null, ntfyAbort = null, guardTimer = null;
   const saveCfg = () => persist(cfg);
 
@@ -144,7 +147,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
         lyric_mode: (isLyric(a.details) || isLyric(a.state)) || undefined,
         art: a.type === 0 && !isVpn(a) ? (lookupArt(a.name), artCache.get(a.name) || null) : undefined,
       // свой статус: если играет MP3 Плеер — название, исполнитель и альбом из его nowplaying.json
-      })).map(a => u.id === cfg.ownerId ? nowPlaying.patchActivity(nowPlaying.fromLyricState(a), nowPlaying.readNowPlaying()) : a),
+      })).map(a => u.id === cfg.ownerId ? nowPlaying.patchActivity(nowPlaying.fromLyricState(a), local ? nowPlaying.readNowPlaying() : null) : a),
     };
   }
 
@@ -470,6 +473,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     // без Electron (или если картинку он не разобрал) — кладём как есть, если она небольшая
     const raw = () => { if (buf.length > 400_000) throw new Error(`не смог ужать картинку (${Math.round(buf.length / 1024)} КБ)`);
       return `data:${(r.headers.get('content-type') || 'image/jpeg').split(';')[0]};base64,` + buf.toString('base64'); };
+    if (images) { const j = await images.shrink(buf, width, 72); return j ? 'data:image/jpeg;base64,' + j.toString('base64') : raw(); }
     if (!ni) return raw();
     let img = ni.createFromBuffer(buf);
     if (img.isEmpty()) return raw();
@@ -749,7 +753,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       { windowsHide: true, timeout: 20_000, maxBuffer: 1 << 20 }, (err, out) => res(err ? null : extras.parseWindowed(out))));
   }
   function checkRunning() {
-    if (process.platform !== 'win32') return;
+    if (!local || process.platform !== 'win32') return;
     require('child_process').execFile('tasklist', ['/fo', 'csv', '/nh'], { windowsHide: true, timeout: 15_000, maxBuffer: 4 << 20 }, async (err, out) => {
       if (err) return;
       const names = programRepos || Object.keys(act.programs || {}).concat(Object.keys(extras.RUN_ALIASES));
@@ -816,7 +820,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   }
   // «живое» превью ссылки на сайт (og.jpg в репозитории сайта)
   act.og = act.og || {};
-  const ogLive = createOg({ cfg, gh: (m, u, b) => gh(m, u, b), log, shinri, store: act.og, save: () => saveAct() });
+  const ogLive = createOg({ cfg, gh: (m, u, b) => gh(m, u, b), log, shinri, store: act.og, save: () => saveAct(), renderHtml });
   // ---------- «Моменты»: скриншоты, отправленные на сайт из LunaShot ----------
   let shotsTimer = null, shotsNote = '';
   const SHOTS_PATH = path.join(dataDir, 'shots-data.json');
@@ -835,7 +839,8 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     save: () => { try { fs.writeFileSync(SHOTS_PATH, JSON.stringify(shotStore)); } catch (e) { log('Скриншоты: не сохранил список —', e.message); } },
   });
   async function syncShots() {
-    if (cfg.shots === false || stopped || Date.now() < nextAllowed) return;
+    // без папки LunaShot бот решил бы, что все снимки удалены, и убрал бы их с сайта
+    if (!local || cfg.shots === false || stopped || Date.now() < nextAllowed) return;
     try {
       if (await shots.sync({ paused: !!hide().all })) { actDirty = true; schedule(); }
       shotsNote = '';

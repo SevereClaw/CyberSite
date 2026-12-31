@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { createBot, checkConfig } = require('./bot');
+const { SITE_GUILD, DEFAULTS, readJson, looksLikeConfig, normFriends, norm } = require('./config');
 
 let autoUpdater = null;
 try { ({ autoUpdater } = require('electron-updater')); } catch (e) {}
@@ -13,40 +14,10 @@ app.setAppUserModelId('io.github.severeclaw.cybersite');
 
 const DATA = app.getPath('userData');            // %APPDATA%\CyberSite — переживает обновления
 const CFG_PATH = path.join(DATA, 'config.json');
-// Discord-сервер, где сидит бот и видит статусы. Сменить можно в «Настройках» → «ID сервера».
-const SITE_GUILD = '1571960941875040298';
-const DEFAULTS = {
-  discordToken: '', githubToken: '', guildId: SITE_GUILD, logChannelId: '', lobbyChannel: '', inboxChannel: '', clipsShinriChannel: '',
-  discordClientSecret: '', telegramBotToken: '', telegramBotName: '',
-  ownerId: '326495406970109962',
-  friends: ['952898114321281084', '552120303153578015', '813521412165861397', '839747625887465482', '985113810266386432', '983770743198347294'].map(id => ({ id, name: '' })),
-  hide: { games: false, music: false, all: false },
-  ignoreGames: ['Wallpaper Engine'],
-  notify: 'dm',
-  youtube: '@SevereClaw',
-  anime: '',
-  telegram: ['SevereSilence', 'gagavrodi'],
-  steam: 'SevereClaw',
-  commits: true,
-  shots: true,
-  commitsExclude: ['CyberSite'],
-  gameArt: {}, ntfyTopic: 'sc-site-u1bacv0rngvi2x', siteUrl: 'https://severeclaw.github.io/', gistId: '',
-  autostart: true, startHidden: true, autoUpdate: true,
-};
 const startedHidden = process.argv.includes('--hidden');
 
 // ---------- настройки ----------
-const readJson = f => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, ''));
-const looksLikeConfig = o => o && typeof o === 'object' && ('discordToken' in o || 'githubToken' in o || 'guildId' in o);
 let cfg = null;
-const normFriends = list => (Array.isArray(list) ? list : []).map(f => typeof f === 'string' ? { id: f, name: '' } : { id: String(f.id || ''), name: String(f.name || '') })
-  .filter(f => /^\d{17,20}$/.test(f.id)).filter((f, i, a) => a.findIndex(x => x.id === f.id) === i);
-function norm(c) {
-  // Разовый переезд: прежний сервер удалён, статусы теперь берутся с SITE_GUILD (и из старого config.json тоже).
-  // Потом ID в настройках можно менять как угодно — сюда больше не вернёмся.
-  if (c.guildMovedTo !== SITE_GUILD) { c.guildId = SITE_GUILD; c.guildMovedTo = SITE_GUILD; }
-  if (!String(c.guildId || '').trim()) c.guildId = SITE_GUILD;
-  c.friends = normFriends(c.friends); c.hide = Object.assign({ games: false, music: false, all: false }, c.hide || {}); return c; }
 function loadCfg() {
   let raw = null;
   try { raw = readJson(CFG_PATH); cfg = norm(Object.assign({}, DEFAULTS, raw)); } catch (e) { cfg = null; }

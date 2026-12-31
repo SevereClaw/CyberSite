@@ -118,7 +118,6 @@ async function renderHtml(doc, width, height, maxH = 2400) {
     return got.width === width ? img : img.resize({ width, height: hh });
   } finally { try { dbg.detach(); } catch (e) {} w.destroy(); }
 }
-async function render(sc) { return (await renderHtml(html(sc), 1200, 630)).toJPEG(86); }
 
 // Кладёт og.jpg в репозиторий сайта. gh(method, url, body) — запросы к API GitHub с токеном бота.
 async function upload(gh, repo, buf, note) {
@@ -127,7 +126,7 @@ async function upload(gh, repo, buf, note) {
   await gh('PUT', url, { message: 'Превью ссылки: ' + note, content: buf.toString('base64'), sha: cur ? cur.sha : undefined });
 }
 
-function createOg({ cfg, gh, log, shinri, store = {}, save = () => {} }) {
+function createOg({ cfg, gh, log, shinri, store = {}, save = () => {}, renderHtml: draw = renderHtml }) {
   let busy = false, blockedUntil = 0;   // store.key / store.at — что и когда выложено в последний раз (переживает перезапуск)
   const HOUR = 60 * 60_000;
   async function tick(data, force = false) {
@@ -136,7 +135,7 @@ function createOg({ cfg, gh, log, shinri, store = {}, save = () => {} }) {
     if (!force && (sc.key === store.key || Date.now() - (store.at || 0) < HOUR)) return;
     busy = true;
     try {
-      const buf = await render(sc);
+      const buf = (await draw(html(sc), 1200, 630)).toJPEG(86);
       await upload(gh, cfg.siteRepo || 'SevereClaw/SevereClaw.github.io', buf, `${sc.label}: ${sc.title}`);
       store.key = sc.key; store.at = Date.now(); save();
       log(`Превью ссылки обновлено: ${sc.label} — ${sc.title}${sc.line ? ' ' + sc.line : ''}`);

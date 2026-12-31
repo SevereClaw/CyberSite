@@ -1,0 +1,13 @@
+services:
+  bot:
+    build: { context: .., dockerfile: server/Dockerfile }
+    image: cybersite-bot
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    environment:
+      TZ: Europe/Moscow        # твой часовой пояс: по нему считаются «сегодня» и время в сообщениях
+    volumes:
+      - ./data:/data           # config.json и статистика
+    # порты наружу не открываются: бот сам ходит в Discord и GitHub
+    logging: { driver: json-file, options: { max-size: 5m, max-file: "3" } }

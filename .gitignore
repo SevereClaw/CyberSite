@@ -3,3 +3,4 @@ node_modules/
 visitors-data.json
 dist/
 *.zip
+server/data/
