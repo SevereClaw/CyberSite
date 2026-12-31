@@ -148,10 +148,30 @@ h3::after{content:"";flex:1;height:1px;background:var(--line)}
 .rv .btns{margin-top:0}
 .rv.pend{border-color:rgba(255,211,107,.4)}
 .cnt{display:inline-block;min-width:18px;padding:0 5px;margin-left:auto;border-radius:9px;background:#ffd36b;color:#04121a;font-size:11px;font-weight:700;text-align:center;line-height:18px}
+
+/* новогоднее оформление: класс xmas на <html> с 1 декабря по 31 января */
+.garland,.tree,.hat,.ny{display:none}
+.xmas body{background:radial-gradient(70% 55% at 100% 0,rgba(214,48,72,.17),transparent),radial-gradient(60% 60% at 0 100%,rgba(34,160,94,.17),transparent),var(--bg)}
+.xmas .title b i{color:#ffd36b}
+.xmas .side{padding-top:30px}
+.xmas main{padding-top:40px}
+.xmas .garland{display:block;position:fixed;left:0;top:38px;width:100%;height:30px;z-index:2;pointer-events:none;overflow:visible}
+.garland path{fill:none;stroke:#2f7d55;stroke-width:1.5}
+.garland ellipse{fill:currentColor;filter:drop-shadow(0 0 5px currentColor);animation:lamp 2.4s ease-in-out infinite}
+@keyframes lamp{50%{opacity:.35}}
+.xmas .tree{display:block;width:92px;margin:0 auto 8px;flex:0 1 auto;min-height:0}
+.tree circle{animation:lamp 2.4s ease-in-out infinite}
+.xmas .hat{display:block;position:absolute;left:-9px;top:-21px;width:50px;transform:rotate(-16deg);pointer-events:none}
+.xmas .ny{display:flex;align-items:center;gap:14px;padding:14px 18px;margin-bottom:18px;border:1px solid rgba(255,211,107,.35);background:linear-gradient(90deg,rgba(214,48,72,.2),rgba(34,160,94,.16)),var(--panel)}
+.ny span{font-size:22px;line-height:1}
+.ny b{font-weight:600;font-size:16px}
+.ny time{margin-left:auto;font-size:18px;font-weight:600;color:#ffd36b;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){.garland ellipse,.tree circle{animation:none}}
 </style>
 </head>
 <body>
 <canvas id="dust"></canvas>
+<svg class="garland" id="garland" aria-hidden="true"></svg>
 <div class="app">
   <div class="title"><b>CYBER<i>SITE</i></b><span class="v" id="ver"></span><span class="sp"></span>
     <button class="wb" data-w="min" title="Свернуть"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
@@ -166,6 +186,14 @@ h3::after{content:"";flex:1;height:1px;background:var(--line)}
     <a data-p="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Настройки</a>
     <a data-p="logs"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Журнал</a>
     <span class="sp"></span>
+    <svg class="tree" viewBox="0 0 92 112" aria-hidden="true">
+      <path d="M41 96h10v12H41z" fill="#6b4630"/>
+      <path d="M46 14L66 42H57L74 68H63L84 98H8L29 68H18L35 42H26z" fill="#12482f" stroke="#2fae72" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M33 45q14 8 26-2M25 71q22 10 41-2M17 94q32 4 56-8" fill="none" stroke="#ffd36b" stroke-opacity=".5"/>
+      <path d="M46 3l2.8 6 6.5.8-4.8 4.5 1.3 6.5L46 17.6 40.2 20.8l1.3-6.5L36.700 9.800l6.5-.8z" fill="#ffd36b"/>
+      <circle cx="44" cy="34" r="3" fill="#ff5a6e"/><circle cx="37" cy="58" r="3" fill="#66e0ff" style="animation-delay:-.8s"/><circle cx="55" cy="60" r="3" fill="#ffd36b" style="animation-delay:-1.6s"/>
+      <circle cx="28" cy="87" r="3" fill="#ffd36b" style="animation-delay:-.4s"/><circle cx="47" cy="83" r="3" fill="#ff5a6e" style="animation-delay:-1.2s"/><circle cx="66" cy="90" r="3" fill="#66e0ff" style="animation-delay:-2s"/>
+    </svg>
     <span class="site" id="openSite">severeclaw.github.io ↗</span>
   </nav>
 
@@ -174,8 +202,9 @@ h3::after{content:"";flex:1;height:1px;background:var(--line)}
     <section class="page on" id="p-home">
       <div class="banner" id="upd"><p id="updText"></p><button class="btn" id="updLater">Позже</button><button class="btn pri" id="updBtn">Обновить сейчас</button></div>
       <div class="banner" id="setupBanner"><p>Бот ещё не настроен. Заполни настройки или перетащи сюда старый <b>config.json</b> — всё перенесётся само.</p><button class="btn pri" data-go="settings">Настроить</button></div>
+      <div class="ny"><span>🎄</span><b id="nyText"></b><time id="nyLeft"></time></div>
       <div class="me">
-        <div class="ava"><img id="av" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt=""><i id="st"></i></div>
+        <div class="ava"><img id="av" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt=""><i id="st"></i><svg class="hat" viewBox="0 0 50 38" aria-hidden="true"><path d="M7 29C9 13 20 3 33 6c7 2 10 8 11 14-4-4-7-4-9-3l5 12z" fill="#d63048"/><rect x="3" y="26" width="41" height="9" rx="4.5" fill="#f4f7fb"/><circle cx="44" cy="22" r="4.5" fill="#f4f7fb"/></svg></div>
         <div><b id="nm">SevereClaw</b><small id="line">ждём бота…</small></div>
       </div>
       <div class="hide" id="hideBox"><span class="lbl">Не показывать на сайте</span>
@@ -554,7 +583,37 @@ cs.onState(render);
 cs.onLog(addLog);
 setInterval(() => cs.get().then(d => render(d.state)), 30000);
 
-/* частички */
+/* Новый год: украшения включаются и убираются сами, даже если программа неделями висит в трее */
+let XMAS = false;
+(function(){
+  const root = document.documentElement, COL = ['#ff5a6e','#ffd36b','#4ade80','#66e0ff'], STEP = 132;
+  function garland(){
+    let wire = 'M0 2', lamps = '';
+    for (let x = 0, n = 0; x < innerWidth; x += STEP){
+      wire += `q${STEP/2} 26 ${STEP} 0`;
+      for (const t of [1/6, 1/2, 5/6]){ // точки на той же дуге, что и провод
+        lamps += `<ellipse cx="${x + STEP*t}" cy="${2 + 52*t*(1-t) + 5}" rx="3.2" ry="5" style="color:${COL[n % 4]};animation-delay:${-(n % 4)*.6}s"/>`; n++;
+      }
+    }
+    $('garland').innerHTML = `<path d="${wire}"/>${lamps}`;
+  }
+  function tick(){
+    const d = new Date(), m = d.getMonth(), on = m === 11 || m === 0;
+    if (on !== XMAS){ XMAS = on; root.classList.toggle('xmas', on); if (on) garland(); }
+    if (!on) return;
+    let text, left = '';
+    if (m === 11){
+      const y = d.getFullYear() + 1, s = Math.max(0, Math.ceil((new Date(y, 0, 1) - d) / 1000)), p = n => String(n).padStart(2, '0');
+      text = `До Нового ${y} года`;
+      left = (s >= 86400 ? Math.floor(s / 86400) + ' д ' : '') + [Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60, s % 60].map(p).join(':');
+    } else text = d.getDate() === 7 ? 'С Рождеством!' : `С Новым ${d.getFullYear()} годом!`;
+    $('nyText').textContent = text; $('nyLeft').textContent = left;
+  }
+  addEventListener('resize', () => { if (XMAS) garland(); });
+  tick(); setInterval(tick, 1000);
+})();
+
+/* частички, зимой — снег */
 (function(){
   const c=$('dust'), x=c.getContext('2d'); let W,H,ps=[];
   const dpr=Math.min(2,devicePixelRatio||1);
@@ -563,7 +622,10 @@ setInterval(() => cs.get().then(d => render(d.state)), 30000);
     const n=Math.round(W*H/16000); while(ps.length<n) ps.push(mk(true)); ps.length=n; }
   addEventListener('resize',size); size();
   (function f(){ if(!document.hidden){ x.clearRect(0,0,W,H);
-    for(const p of ps){ p.y+=p.vy;p.x+=p.vx;p.t+=p.ts; if(p.y<-8) Object.assign(p,mk(false));
+    for(const p of ps){
+      if(XMAS){ p.y+=.25+p.r*.45;p.x+=Math.sin(p.t)*.25;p.t+=p.ts; if(p.y>H+8){ p.y=-8;p.x=Math.random()*W; }
+        x.beginPath();x.arc(p.x,p.y,p.r*1.5,0,6.283);x.fillStyle=`rgba(255,255,255,${p.a+.2})`;x.fill(); continue; }
+      p.y+=p.vy;p.x+=p.vx;p.t+=p.ts; if(p.y<-8) Object.assign(p,mk(false));
       x.beginPath();x.arc(p.x,p.y,p.r,0,6.283);x.fillStyle=`rgba(150,225,255,${p.a*(.55+.45*Math.sin(p.t))})`;x.fill(); } }
     requestAnimationFrame(f); })();
 })();
