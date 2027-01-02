@@ -1,5 +1,6 @@
 // Скриншоты из LunaShot на этом же компьютере: снимки, отправленные «на сайт», она кладёт
 // в «Изображения\Lunashot\На сайт». Что лежит в этой папке, то и на сайте: удалил файл — снимок исчез.
+// LunaShot на другом компьютере передаёт свою папку через канал Discord (вебхук): сообщение удалено — снимок исчез.
 // Картинки живут в отдельном gist: основной обновляется каждые несколько минут, и таскать их с ним незачем.
 'use strict';
 const fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto');
@@ -37,6 +38,30 @@ function listShots(dir, keep = KEEP) {
   return out.sort((a, b) => b.time - a.time).slice(0, keep);
 }
 
+// Снимки из канала Discord: картинки, отправленные вебхуком LunaShot; выложенное людьми руками пропускаем.
+// Одно и то же имя дважды (повтор после обрыва связи) — один снимок. load() скачивает картинку.
+function fromMessages(messages, get = fetch) {
+  const out = new Map();
+  for (const msg of messages) {
+    if (!msg || !(msg.webhookId || msg.webhook_id)) continue;
+    const atts = msg.attachments && typeof msg.attachments.values === 'function' ? [...msg.attachments.values()] : (msg.attachments || []);
+    for (const a of atts) {
+      const name = a.name || a.filename || '';
+      if (!IMAGE.test(name) || out.has(name) || a.size > MAX_BYTES) continue;
+      out.set(name, {
+        id: crypto.createHash('sha1').update('discord|' + a.id).digest('hex').slice(0, 12), name,
+        time: shotTime(name, msg.createdTimestamp || Date.parse(msg.timestamp)),
+        load: async () => {
+          const r = await get(a.url, { signal: AbortSignal.timeout(60_000) });
+          if (!r.ok) throw new Error(`«${name}» не скачался из Discord — ${r.status}`);
+          return Buffer.from(await r.arrayBuffer());
+        },
+      });
+    }
+  }
+  return [...out.values()];
+}
+
 // nativeImage из Electron: большая картинка и превью (JPEG, как data:-ссылки)
 function render(buf, ni) {
   const img = ni.createFromBuffer(buf);
@@ -47,8 +72,9 @@ function render(buf, ni) {
 }
 
 /* store — { gist, v, list: [{ id, name, time, w, h, game, char, charId }] }, его хранит бот; превью — в thumbs (по id).
+   remote() — снимки с другого компьютера (см. fromMessages); его ошибка отменяет проход, чтобы не снести их с сайта.
    sync() приводит gist в соответствие с папкой и возвращает true, если что-то поменялось. */
-function createShots({ dir = defaultDir(), gh, store, render: draw, about = () => ({}), save = () => {}, log = () => {} }) {
+function createShots({ dir = defaultDir(), gh, store, render: draw, remote = async () => [], about = () => ({}), save = () => {}, log = () => {} }) {
   const bad = new Set();                                  // не картинки: не пробуем снова каждые 20 секунд
   let running = false;
   const files = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v === null ? null : { content: v }]));
@@ -63,18 +89,23 @@ function createShots({ dir = defaultDir(), gh, store, render: draw, about = () =
       store.list = store.list || []; store.thumbs = store.thumbs || {}; store.trash = store.trash || [];
       // не удалившееся в прошлый раз — дочищаем
       for (const id of store.trash.slice()) if (await drop(id)) { store.trash = store.trash.filter(x => x !== id); save(); }
-      const all = listShots(dir, Infinity).filter(s => !bad.has(s.id)), want = all.slice(0, KEEP), have = new Map(store.list.map(s => [s.id, s]));
+      const far = await remote(), local = listShots(dir, Infinity), here = new Set(local.map(s => s.name));
+      const all = [...local, ...far.filter(s => !here.has(s.name))].filter(s => !bad.has(s.id)).sort((a, b) => b.time - a.time);
+      const source = new Map(all.map(s => [s.id, s]));
+      const load = id => { const s = source.get(id); return s.load ? s.load() : fs.readFileSync(path.join(dir, s.name)); };
+      const want = all.slice(0, KEEP), have = new Map(store.list.map(s => [s.id, s]));
       const gone = store.list.filter(s => !all.some(x => x.id === s.id));          // файл удалили
       const aged = store.list.filter(s => !gone.includes(s) && !want.some(x => x.id === s.id));   // вытеснили новые
       const add = {}, next = [];
       for (const s of want) {
         if (have.has(s.id)) { next.push(have.get(s.id)); continue; }
         if (paused) continue;                             // невидимка: новое подождёт
+        const buf = s.load && await s.load();             // сеть подвела — попробуем в следующий раз
         let r;
-        try { r = draw(fs.readFileSync(path.join(dir, s.name))); }
+        try { r = draw(buf || load(s.id)); }
         catch (e) { bad.add(s.id); log(`Скриншоты: «${s.name}» не показать — ${e.message}`); continue; }
         add[s.id] = r;
-        next.push(Object.assign({}, s, { w: r.w, h: r.h }, about(s.time)));
+        next.push(Object.assign({ id: s.id, name: s.name, time: s.time }, { w: r.w, h: r.h }, about(s.time)));
       }
       const fresh = Object.keys(add);
       if (!gone.length && !fresh.length && !aged.length) return false;
@@ -88,7 +119,7 @@ function createShots({ dir = defaultDir(), gh, store, render: draw, about = () =
         gist = await create({ [LIST]: listFile(next, thumbs) });
         try {
           // картинки — по одной: всё сразу не успевает уйти через медленный VPN
-          for (const s of next) await put(gist, { [fullName(s.id)]: (add[s.id] || draw(fs.readFileSync(path.join(dir, s.name)))).full });
+          for (const s of next) await put(gist, { [fullName(s.id)]: (add[s.id] || draw(await load(s.id))).full });
         } catch (e) { store.trash.push(gist); save(); throw e; }
       } else {
         try {
@@ -113,4 +144,4 @@ function createShots({ dir = defaultDir(), gh, store, render: draw, about = () =
   return { sync, siteData, dir };
 }
 
-module.exports = { createShots, listShots, shotTime, render, defaultDir, KEEP };
+module.exports = { createShots, listShots, fromMessages, shotTime, render, defaultDir, KEEP };

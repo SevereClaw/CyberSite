@@ -830,10 +830,34 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     return Date.now() - t < 3 * 60_000 && gamesNow[0] ? { game: gamesNow[0] } : {};
   }
   const shots = shotsLib.createShots({
-    dir: cfg.shotsDir || undefined, gh, store: shotStore, about: aboutShot, log,
+    dir: cfg.shotsDir || undefined, gh, store: shotStore, about: aboutShot, log, remote: remoteShots,
     render: buf => { const { nativeImage } = require('electron'); return shotsLib.render(buf, nativeImage); },
     save: () => { try { fs.writeFileSync(SHOTS_PATH, JSON.stringify(shotStore)); } catch (e) { log('Скриншоты: не сохранил список —', e.message); } },
   });
+  // LunaShot на другом компьютере кладёт снимки в канал Discord. Канал перечитываем раз в минуту.
+  let farShots = [], farAt = 0;
+  async function remoteShots() {
+    const ids = chanIds(cfg.shotsChannel);
+    if (!ids.length) return [];
+    if (Date.now() - farAt < 55_000) return farShots;
+    const msgs = [];
+    for (const id of ids) {
+      try { msgs.push(...await readClipChannel(id, true)); }
+      catch (e) {
+        throw new Error('канал Discord: ' + (e.message === 'intent'
+          ? 'Discord прячет файлы от бота — включи «Message Content Intent» (вкладка Bot в Developer Portal) или дай боту право «Управлять вебхуками» в канале'
+          : /Missing Access|Unknown Channel|Missing Permissions/i.test(e.message) ? 'бот его не видит — дай ему права «Просматривать канал» и «Читать историю сообщений»' : e.message));
+      }
+    }
+    farShots = shotsLib.fromMessages(msgs); farAt = Date.now();
+    return farShots;
+  }
+  // без этого в журнале не видно, почему снимков нет: выключено, пустая папка или не указан канал
+  function aboutShots() {
+    if (cfg.shots === false) return log('Скриншоты: показ на сайте выключен в настройках');
+    let n; try { n = shotsLib.listShots(shots.dir, Infinity).length; } catch (e) { n = e.message; }
+    log(`Скриншоты: в папке «${shots.dir}» — ${n}; канал Discord ${chanIds(cfg.shotsChannel).length ? 'указан' : 'не указан (нужен, если LunaShot на другом компьютере)'}; на сайте ${(shotStore.list || []).length}`);
+  }
   async function syncShots() {
     if (cfg.shots === false || stopped || Date.now() < nextAllowed) return;
     try {
@@ -853,7 +877,8 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   const clipsChannelIds = () => chanIds(cfg.clipsChannel);              // клипы из обычных игр
   const clipsShinriIds = () => chanIds(cfg.clipsShinriChannel);         // отдельные каналы с клипами Shinri Trial
   const clipChannels = () => [...new Set([...clipsChannelIds(), ...clipsShinriIds()])];
-  async function readClipChannel(id) {
+  // strict — не дочитали хоть одно сообщение — ошибка: иначе недочитанное сошло бы за удалённое
+  async function readClipChannel(id, strict = false) {
     const ch = await client.channels.fetch(id);
     let msgs = [...(await ch.messages.fetch({ limit: 60 })).values()];
     const hasFiles = list => list.some(m => m.attachments && (m.attachments.size || m.attachments.length));
@@ -864,9 +889,9 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       try {
         const hooks = new Map([...(await ch.fetchWebhooks()).values()].filter(h => h.token).map(h => [h.id, h]));
         for (const m of msgs.filter(m => m.webhookId && hooks.has(m.webhookId)).slice(0, 30)) {
-          try { viaHook.push(await hooks.get(m.webhookId).fetchMessage(m.id)); } catch (e) {}
+          try { viaHook.push(await hooks.get(m.webhookId).fetchMessage(m.id)); } catch (e) { if (strict) throw e; }
         }
-      } catch (e) {}
+      } catch (e) { if (strict && !/Missing Permissions/i.test(e.message)) throw e; }
       if (hasFiles(viaHook)) msgs = viaHook;
       else throw new Error('intent');
     }
@@ -1725,7 +1750,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     tgTimer = setInterval(fetchTelegram, 10 * 60_000); setTimeout(fetchTelegram, 12_000);
     steamTimer = setInterval(fetchSteam, 30 * 60_000); setTimeout(fetchSteam, 16_000);
     steamNowTimer = setInterval(fetchSteamNow, 180_000); setTimeout(fetchSteamNow, 6_000);
-    shotsTimer = setInterval(syncShots, 20_000); setTimeout(syncShots, 8_000);
+    aboutShots(); shotsTimer = setInterval(syncShots, 20_000); setTimeout(syncShots, 8_000);
     commitsTimer = setInterval(fetchCommits, 20 * 60_000); setTimeout(fetchCommits, 20_000);
     shinriTimer = setInterval(() => { fetchShinriProfile(); fetchShinriServers(); fetchShinriKills(); }, 20 * 60_000); setTimeout(fetchShinriProfile, 24_000); setTimeout(fetchShinriServers, 30_000); setTimeout(fetchShinriKills, 45_000);
     clipsTimer = setInterval(fetchClips, 10 * 60_000); setTimeout(fetchClips, 10_000); setTimeout(backfillHubs, 6_000);

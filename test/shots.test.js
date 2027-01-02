@@ -1,6 +1,6 @@
 // скриншоты из LunaShot: что лежит в папке «На сайт», то и в gist
 const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path');
-const { createShots, listShots, shotTime, KEEP } = require('../shots');
+const { createShots, listShots, fromMessages, shotTime, KEEP } = require('../shots');
 
 assert.strictEqual(shotTime('2026-12-25_03-50-11.png'), new Date(2026, 11, 25, 3, 50, 11).getTime());
 assert.strictEqual(shotTime('2026-12-25_03-50-11_2.png'), new Date(2026, 11, 25, 3, 50, 11).getTime());
@@ -76,5 +76,24 @@ const render = buf => { const t = buf.toString(); if (t === 'битая') throw 
   fs.rmSync(dir, { recursive: true });
   assert.strictEqual(await s.sync(), true); assert.strictEqual(s.siteData(), null); assert.strictEqual(Object.keys(hub.g).length, 0);
   fs.rmSync(root, { recursive: true });
+  // LunaShot на другом компьютере: снимки приходят через канал Discord
+  const pics = { u1: 'раз', u2: 'два' }; let net = true;
+  const get = async u => ({ ok: net, status: net ? 200 : 503, arrayBuffer: async () => Buffer.from(pics[u]) });
+  const msg = (n, name, extra = {}) => Object.assign({ webhookId: 'w', createdTimestamp: 5, attachments: new Map([[n, { id: n, name, size: 9, url: 'u' + n }]]) }, extra);
+  const one1 = msg('1', '2026-12-25_01-00-00.png'), two2 = msg('2', '2026-12-25_02-00-00.png');
+  let channel = [two2, one1, msg('3', '2026-12-25_01-00-00.png'), msg('4', 'чужой.png', { webhookId: null }), msg('5', 'клип.mp4')];
+  const far = github(), fs2 = {}, none = path.join(os.tmpdir(), 'нет такой папки');
+  const f = createShots({ dir: none, gh: far.gh, store: fs2, render, remote: async () => { if (!channel) throw new Error('Discord недоступен'); return fromMessages(channel, get); } });
+  net = false; await assert.rejects(f.sync(), /503/); net = true;
+  assert.strictEqual(await f.sync(), true, 'после обрыва — ещё раз');
+  assert.deepStrictEqual(f.siteData().list.map(x => x.time), [shotTime(two2.attachments.get('2').name), shotTime('2026-12-25_01-00-00.png')]);
+  assert.strictEqual(await f.sync(), false);
+  const before = f.siteData().gist, list = channel; channel = null;
+  await assert.rejects(f.sync(), /недоступен/); assert.strictEqual(f.siteData().gist, before, 'сбой Discord ничего не убирает');
+  channel = list.filter(m => m !== two2);
+  assert.strictEqual(await f.sync(), true);
+  const left = f.siteData(); assert.strictEqual(left.list.length, 1); assert.notStrictEqual(left.gist, before);
+  assert.strictEqual(far.g[left.gist][`shot-${left.list[0].id}.txt`], 'full:раз');
+  channel = []; assert.strictEqual(await f.sync(), true); assert.strictEqual(f.siteData(), null);
   console.log('shots ok');
 })().catch(e => { console.error(e); process.exit(1); });

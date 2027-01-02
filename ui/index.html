@@ -307,6 +307,7 @@ h3::after{content:"";flex:1;height:1px;background:var(--line)}
       <h3>Скриншоты из LunaShot</h3>
       <label class="tg"><input type="checkbox" id="shotsOn"><span></span>Показывать на сайте снимки, отправленные из LunaShot</label>
       <p style="margin:8px 0 0;font-size:12.5px;line-height:1.5;color:var(--dim)">В LunaShot нажми <b>S</b>, пока выбираешь область, — снимок попадёт в «Моменты». Остальные снимки на сайт не уходят. Снимки лежат в папке «Изображения\Lunashot\На сайт»: удали файл — исчезнет и с сайта.</p>
+      <div class="fld"><label>Канал со снимками<small>Нужен, если LunaShot на другом компьютере. Ссылка или ID закрытого канала Discord, куда она отправляет снимки (вебхук этого канала вставь в LunaShot). Боту нужны права «Просматривать канал» и «Читать историю сообщений»</small></label><div class="inp"><input id="shotsChannel" spellcheck="false" placeholder="ID канала"></div></div>
 
       <h3>Лента изменений</h3>
       <label class="tg"><input type="checkbox" id="commitsOn"><span></span>Показывать на сайте последние коммиты</label>
@@ -341,7 +342,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt
 function toast(t, bad){ const el=$('toast'); el.textContent=t; el.className='toast on'+(bad?' bad':''); clearTimeout(toast.h); toast.h=setTimeout(()=>el.className='toast',4500); }
 const ST = {online:"в сети", idle:"отошёл", dnd:"не беспокоить", offline:"не в сети"};
 const SRC = { tg:"Telegram", ds:"Discord", yt:"YouTube", steam:"Steam", gh:"GitHub", search:"поиск", direct:"напрямую", other:"другие сайты" };
-const FIELDS = ['youtube','anime','steam','shinriUid','roblox','clipsChannel','clipsShinriChannel','lobbyChannel','inboxChannel','discordToken','guildId','logChannelId','githubToken','discordClientSecret','telegramBotToken','telegramBotName','ownerId'];
+const FIELDS = ['youtube','anime','steam','shinriUid','roblox','clipsChannel','clipsShinriChannel','shotsChannel','lobbyChannel','inboxChannel','discordToken','guildId','logChannelId','githubToken','discordClientSecret','telegramBotToken','telegramBotName','ownerId'];
 
 /* куда сообщать о гостях */
 let NOTIFY = 'dm';
