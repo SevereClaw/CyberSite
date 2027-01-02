@@ -6,6 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { Client, GatewayIntentBits, Events, ChannelType, PermissionFlagsBits, EmbedBuilder, AttachmentBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+const { createReacts } = require('./reacts');
 const { createGuard, cleanLine, cleanText, fingerprint } = require('./guard');
 const shinri = require('./shinri');
 const { createRoblox, isRoblox } = require('./roblox');
@@ -823,11 +824,12 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   let shotStore = {};
   try { shotStore = JSON.parse(fs.readFileSync(SHOTS_PATH, 'utf8')) || {}; } catch (e) {}
   // что было на экране: матч Shinri — по его хронике, другая игра — если снимок только что сделан
-  function aboutShot(t) {
+  function aboutShot(t, app) {
     if (hide().all || hide().games) return {};
     const sh = clipsLib.shinriAt(t, (act.shinri && act.shinri.matches) || [], act.shinri && act.shinri.cur);
     if (sh) return { game: 'Shinri Trial', char: sh.char || null, charId: sh.charId || null };
-    return Date.now() - t < 3 * 60_000 && gamesNow[0] ? { game: gamesNow[0] } : {};
+    const game = (Date.now() - t < 3 * 60_000 && gamesNow[0]) || shotsLib.gameOf(app);
+    return game ? { game } : {};
   }
   const shots = shotsLib.createShots({
     dir: cfg.shotsDir || undefined, gh, store: shotStore, about: aboutShot, log, remote: remoteShots,
@@ -842,7 +844,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     if (Date.now() - farAt < 55_000) return farShots;
     const msgs = [];
     for (const id of ids) {
-      try { msgs.push(...await readClipChannel(id, true)); }
+      try { msgs.push(...await readShotChannel(id)); }
       catch (e) {
         throw new Error('канал Discord: ' + (e.message === 'intent'
           ? 'Discord прячет файлы от бота — включи «Message Content Intent» (вкладка Bot в Developer Portal) или дай боту право «Управлять вебхуками» в канале'
@@ -852,6 +854,37 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     farShots = shotsLib.fromMessages(msgs); farAt = Date.now();
     return farShots;
   }
+  // Весь канал, страница за страницей: недочитанное сошло бы за удалённое, поэтому любая ошибка отменяет проход.
+  const viaHook = new Map();                                     // прочитанное через вебхук: по одному сообщению — дорого
+  async function readShotChannel(id) {
+    const ch = await client.channels.fetch(id), msgs = [];
+    for (let before; msgs.length < 1000;) {
+      const page = [...(await ch.messages.fetch(Object.assign({ limit: 100 }, before ? { before } : {}))).values()];
+      msgs.push(...page);
+      if (page.length < 100) break;
+      before = page.at(-1).id;
+    }
+    const files = m => m.attachments && m.attachments.size;
+    if (msgs.some(files) || !msgs.some(m => m.webhookId)) return msgs;
+    // без «Message Content Intent» файлов не видно — как и в readClipChannel, читаем через сам вебхук
+    let hooks;
+    try { hooks = new Map([...(await ch.fetchWebhooks()).values()].filter(h => h.token).map(h => [h.id, h])); }
+    catch (e) { if (/Missing Permissions/i.test(e.message)) throw new Error('intent'); throw e; }
+    const out = [];
+    for (const m of msgs.filter(m => hooks.has(m.webhookId))) {
+      let x = viaHook.get(m.id);
+      if (!x || x.edited !== m.editedTimestamp || Date.now() - x.at > 12 * 3600_000) {       // ссылки на файлы живут около суток
+        try { x = { edited: m.editedTimestamp, at: Date.now(), msg: await hooks.get(m.webhookId).fetchMessage(m.id) }; }
+        catch (e) { if (e.code === 10008) continue; throw e; }                                // удалили, пока читали
+        viaHook.set(m.id, x);
+      }
+      out.push(x.msg);
+    }
+    const ids = new Set(msgs.map(m => m.id));
+    for (const k of viaHook.keys()) if (!ids.has(k) && Date.now() - viaHook.get(k).at > 12 * 3600_000) viaHook.delete(k);
+    if (!out.some(files)) throw new Error('intent');
+    return out;
+  }
   // без этого в журнале не видно, почему снимков нет: выключено, пустая папка или не указан канал
   function aboutShots() {
     if (cfg.shots === false) return log('Скриншоты: показ на сайте выключен в настройках');
@@ -860,13 +893,16 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   }
   async function syncShots() {
     if (cfg.shots === false || stopped || Date.now() < nextAllowed) return;
+    const was = JSON.stringify(shots.siteData());
     try {
-      if (await shots.sync({ paused: !!hide().all })) { actDirty = true; schedule(); }
+      await shots.sync({ paused: !!hide().all });
       shotsNote = '';
     } catch (e) {
       if (e.rateLimitUntil) nextAllowed = Math.max(nextAllowed, e.rateLimitUntil);
       if (e.message !== shotsNote) { shotsNote = e.message; log('Скриншоты:', e.message); }
     }
+    // и после сбоя: часть пачек могла уже обновиться
+    if (JSON.stringify(shots.siteData()) !== was) { actDirty = true; schedule(); }
   }
   // ---------- «Моменты»: клипы MidnightClips из канала Discord ----------
   let clipsTimer = null, clipsNote = '';
@@ -877,8 +913,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   const clipsChannelIds = () => chanIds(cfg.clipsChannel);              // клипы из обычных игр
   const clipsShinriIds = () => chanIds(cfg.clipsShinriChannel);         // отдельные каналы с клипами Shinri Trial
   const clipChannels = () => [...new Set([...clipsChannelIds(), ...clipsShinriIds()])];
-  // strict — не дочитали хоть одно сообщение — ошибка: иначе недочитанное сошло бы за удалённое
-  async function readClipChannel(id, strict = false) {
+  async function readClipChannel(id) {
     const ch = await client.channels.fetch(id);
     let msgs = [...(await ch.messages.fetch({ limit: 60 })).values()];
     const hasFiles = list => list.some(m => m.attachments && (m.attachments.size || m.attachments.length));
@@ -889,9 +924,9 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       try {
         const hooks = new Map([...(await ch.fetchWebhooks()).values()].filter(h => h.token).map(h => [h.id, h]));
         for (const m of msgs.filter(m => m.webhookId && hooks.has(m.webhookId)).slice(0, 30)) {
-          try { viaHook.push(await hooks.get(m.webhookId).fetchMessage(m.id)); } catch (e) { if (strict) throw e; }
+          try { viaHook.push(await hooks.get(m.webhookId).fetchMessage(m.id)); } catch (e) {}
         }
-      } catch (e) { if (strict && !/Missing Permissions/i.test(e.message)) throw e; }
+      } catch (e) {}
       if (hasFiles(viaHook)) msgs = viaHook;
       else throw new Error('intent');
     }
@@ -1125,8 +1160,23 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     }
     return true;
   }
+  // ---------- реакции гостей на снимки и клипы ----------
+  const REACT_PATH = path.join(dataDir, 'reactions-data.json');
+  let reactStore = {};
+  try { reactStore = JSON.parse(fs.readFileSync(REACT_PATH, 'utf8')) || {}; } catch (e) {}
+  const momentOf = k => k[0] === 's' ? (cfg.shots === false ? [] : shotStore.list || []).find(s => 's:' + s.id === k) : (act.clips || []).find(c => 'c:' + c.id === k);
+  const reacts = createReacts({
+    store: reactStore, guard: { allow: (...a) => guard.allow(...a) }, exists: k => !!momentOf(k), isGuest: vid => !!(vis.seen && Object.hasOwn(vis.seen, vid)),
+    save: () => { try { fs.writeFileSync(REACT_PATH, JSON.stringify(reactStore)); } catch (e) { log('Реакции не сохранил —', e.message); } },
+  });
+  function onReact(m) {
+    if (!reacts.take(m)) return;
+    revDirty = true; schedule();
+    const x = momentOf(m.k), face = { fire: '🔥', lol: '😂', dead: '💀' }[m.r];
+    if (face) emit('visit', { text: `${face} на ${m.k[0] === 's' ? 'снимок' : 'клип'}${x.text || x.char || x.game ? ': ' + (x.text || x.char || x.game) : ''}`, time: Date.now() });
+  }
   function reviewsFile() {
-    return JSON.stringify({ updated: Date.now(), asks: asks.answered.map(({ id, q, a, qt, at }) => ({ id, q, a, qt, at })), reviews: rev.approved.map(({ id, repo, stars, text, name, time, reply }) => ({ id, repo, stars, text, name, time, reply: reply || undefined })) });
+    return JSON.stringify({ updated: Date.now(), reacts: reacts.siteData(), asks: asks.answered.map(({ id, q, a, qt, at }) => ({ id, q, a, qt, at })), reviews: rev.approved.map(({ id, repo, stars, text, name, time, reply }) => ({ id, repo, stars, text, name, time, reply: reply || undefined })) });
   }
   const starsTxt = n => '★'.repeat(n) + '☆'.repeat(5 - n);
   function reviewButtons(id, approved = false) {
@@ -1567,6 +1617,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     else if (m.t === 'who') onWho(m);
     else if (m.t === 'review') onReview(m);
     else if (m.t === 'ask') onAsk(m);
+    else if (m.t === 'react') onReact(m);
     else if ((m.t === 'login' || m.t === 'logout') && (m.via === 'discord' || m.via === 'telegram' || m.via === 'steam')) {
       if (!guard.allow('login')) return;
       const rm = m.t === 'logout';
@@ -1652,7 +1703,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
   }
 
   // ---------- старый путь: ntfy (подписка работает; публиковать с сайта ntfy.sh больше не даёт) ----------
-  const FLOOD_RU = { visit: 'заходов', who: 'ответов на опрос', review: 'отзывов', reviewDay: 'отзывов сверх суточного лимита', login: 'попыток отметиться', leave: 'уходов', ask: 'вопросов', askDay: 'вопросов сверх суточного лимита' };
+  const FLOOD_RU = { react: 'реакций', reactItem: 'реакций на один снимок', reactNew: 'реакций от незнакомых браузеров', visit: 'заходов', who: 'ответов на опрос', review: 'отзывов', reviewDay: 'отзывов сверх суточного лимита', login: 'попыток отметиться', leave: 'уходов', ask: 'вопросов', askDay: 'вопросов сверх суточного лимита' };
   const guard = createGuard({ onFlood: (by, total) => {
     const parts = Object.entries(by).map(([k, n]) => `${FLOOD_RU[k] || k}: ${n}`).join(', ');
     log(`Похоже, в канал сайта шлют спам — отбросил лишнее (${parts})`);

@@ -48,6 +48,8 @@ jobs:
           node test/files.test.js
           node test/anime.test.js
           node test/watching.test.js
+          node test/shots.test.js
+          node test/reacts.test.js
       - name: Сборка установщика
         env:
           GH_TOKEN: ${{ github.token }}

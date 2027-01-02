@@ -16,6 +16,10 @@ const LIMITS = {
   login:     [15, 10 * 60_000],    // попыток отметиться за 10 минут (каждая — запрос к Discord)
   ask:       [3, 10 * 60_000],     // вопросов за 10 минут
   askDay:    [30, 24 * 3600_000],  // вопросов за сутки
+  react:     [60, 60_000],         // реакций в минуту
+  reactItem: [60, 3600_000],       // реакций на один снимок или клип в час
+  reactNew:  [10, 3600_000],       // реакций в час от браузеров, которых среди гостей ещё не было
+  reactVid:  [20, 10 * 60_000],    // реакций от одного браузера за 10 минут
 };
 
 // Невидимые и управляющие символы: ими забивают текст или прячут в нём что-то.
@@ -36,16 +40,18 @@ function cleanText(v, max) {
 const fingerprint = s => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 function createGuard({ now = () => Date.now(), onFlood = () => {} } = {}) {
-  const hits = {};
+  const hits = new Map();
   const dropped = {};
   let lastReport = -Infinity;
 
-  function allow(kind) {
-    const [max, win] = LIMITS[kind];
+  // key — свой счёт внутри вида (на каждый снимок, на каждого гостя); quiet — не считать лишнее наплывом
+  function allow(kind, key = '', quiet = false) {
+    const [max, win] = LIMITS[kind], id = kind + '|' + key;
     const t = now();
-    const list = (hits[kind] = (hits[kind] || []).filter(x => t - x < win));
-    if (list.length >= max) { drop(kind); return false; }
-    list.push(t);
+    if (!hits.has(id) && hits.size > 2000) for (const [k, l] of hits) if (t - l.at(-1) >= LIMITS[k.split('|')[0]][1]) hits.delete(k);
+    const list = (hits.get(id) || []).filter(x => t - x < win);
+    if (list.length >= max) { if (!quiet) drop(kind); return false; }
+    list.push(t); hits.set(id, list);
     return true;
   }
 
