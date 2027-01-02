@@ -9,7 +9,12 @@ const KEEP = 12;                          // сколько последних �
 const FULL = 1600, THUMB = 480;           // ширина большой картинки и превью
 const MAX_BYTES = 60e6;                   // больше — не снимок экрана
 const IMAGE = /\.(png|jpe?g|webp)$/i;
+const TEXTS = 'captions.json';            // подписи к снимкам: их пишет LunaShot рядом с ними
 const LIST = 'shots.json', fullName = id => `shot-${id}.txt`;
+
+// подпись — одна строка
+const caption = t => typeof t === 'string' ? [...t.replace(/[\s\u0000-\u001f]+/g, ' ').trim()].slice(0, 120).join('') : '';
+const withText = (s, t) => { const { text, ...rest } = s; return t ? { ...rest, text: t } : rest; };
 
 function defaultDir() {
   let pics = null;
@@ -28,12 +33,14 @@ function shotTime(name, fallback) {
 function listShots(dir, keep = KEEP) {
   let names;
   try { names = fs.readdirSync(dir); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+  let texts = {};
+  try { texts = JSON.parse(fs.readFileSync(path.join(dir, TEXTS), 'utf8')) || {}; } catch (e) {}     // без подписей снимок всё равно покажем
   const out = [];
   for (const name of names) {
     if (!IMAGE.test(name)) continue;
     let st; try { st = fs.statSync(path.join(dir, name)); } catch (e) { continue; }
     if (!st.isFile() || !st.size || st.size > MAX_BYTES) continue;
-    out.push({ id: crypto.createHash('sha1').update(name + '|' + st.size).digest('hex').slice(0, 12), name, time: shotTime(name, st.mtimeMs) });
+    out.push(withText({ id: crypto.createHash('sha1').update(name + '|' + st.size).digest('hex').slice(0, 12), name, time: shotTime(name, st.mtimeMs) }, caption(texts[name])));
   }
   return out.sort((a, b) => b.time - a.time).slice(0, keep);
 }
@@ -48,7 +55,7 @@ function fromMessages(messages, get = fetch) {
     for (const a of atts) {
       const name = a.name || a.filename || '';
       if (!IMAGE.test(name) || out.has(name) || a.size > MAX_BYTES) continue;
-      out.set(name, {
+      out.set(name, withText({
         id: crypto.createHash('sha1').update('discord|' + a.id).digest('hex').slice(0, 12), name,
         time: shotTime(name, msg.createdTimestamp || Date.parse(msg.timestamp)),
         load: async () => {
@@ -56,7 +63,7 @@ function fromMessages(messages, get = fetch) {
           if (!r.ok) throw new Error(`«${name}» не скачался из Discord — ${r.status}`);
           return Buffer.from(await r.arrayBuffer());
         },
-      });
+      }, caption(msg.content)));
     }
   }
   return [...out.values()];
@@ -71,7 +78,7 @@ function render(buf, ni) {
   return { w, h, full: jpeg(FULL, 82), thumb: jpeg(THUMB, 74) };
 }
 
-/* store — { gist, v, list: [{ id, name, time, w, h, game, char, charId }] }, его хранит бот; превью — в thumbs (по id).
+/* store — { gist, v, list: [{ id, name, time, w, h, game, char, charId, text }] }, его хранит бот; превью — в thumbs (по id).
    remote() — снимки с другого компьютера (см. fromMessages); его ошибка отменяет проход, чтобы не снести их с сайта.
    sync() приводит gist в соответствие с папкой и возвращает true, если что-то поменялось. */
 function createShots({ dir = defaultDir(), gh, store, render: draw, remote = async () => [], about = () => ({}), save = () => {}, log = () => {} }) {
@@ -96,19 +103,28 @@ function createShots({ dir = defaultDir(), gh, store, render: draw, remote = asy
       const want = all.slice(0, KEEP), have = new Map(store.list.map(s => [s.id, s]));
       const gone = store.list.filter(s => !all.some(x => x.id === s.id));          // файл удалили
       const aged = store.list.filter(s => !gone.includes(s) && !want.some(x => x.id === s.id));   // вытеснили новые
-      const add = {}, next = [];
+      const add = {}, next = []; let renamed = 0;
       for (const s of want) {
-        if (have.has(s.id)) { next.push(have.get(s.id)); continue; }
+        const was = have.get(s.id);
+        if (was) {
+          const same = paused || (was.text || '') === (s.text || '');      // невидимка: новая подпись подождёт
+          if (!same) renamed++;
+          next.push(same ? was : withText(was, s.text)); continue;
+        }
         if (paused) continue;                             // невидимка: новое подождёт
         const buf = s.load && await s.load();             // сеть подвела — попробуем в следующий раз
         let r;
         try { r = draw(buf || load(s.id)); }
         catch (e) { bad.add(s.id); log(`Скриншоты: «${s.name}» не показать — ${e.message}`); continue; }
         add[s.id] = r;
-        next.push(Object.assign({ id: s.id, name: s.name, time: s.time }, { w: r.w, h: r.h }, about(s.time)));
+        next.push(Object.assign({ id: s.id, name: s.name, time: s.time }, { w: r.w, h: r.h }, about(s.time), s.text ? { text: s.text } : {}));
       }
       const fresh = Object.keys(add);
-      if (!gone.length && !fresh.length && !aged.length) return false;
+      if (!gone.length && !fresh.length && !aged.length) {
+        if (!renamed) return false;
+        store.list = next; save(); log(`Скриншоты: новых подписей ${renamed}`);       // картинки те же, gist не трогаем
+        return true;
+      }
       const thumbs = Object.fromEntries(next.map(s => [s.id, add[s.id] ? add[s.id].thumb : store.thumbs[s.id]]));
       const old = store.gist || null;
       const put = (id, f) => gh('PATCH', '/gists/' + id, { files: files(f) });

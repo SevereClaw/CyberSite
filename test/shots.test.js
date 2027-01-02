@@ -39,6 +39,14 @@ const render = buf => { const t = buf.toString(); if (t === 'битая') throw 
   const one = d.list[0].id;
   assert.strictEqual(hub.g[d.gist][`shot-${one}.txt`], 'full:раз');
   assert.deepStrictEqual(JSON.parse(hub.g[d.gist]['shots.json']).m, { [one]: 'thumb:раз' });
+  // подпись из captions.json: меняется без запросов к GitHub, в невидимке ждёт
+  const sign = o => fs.writeFileSync(path.join(dir, 'captions.json'), typeof o === 'string' ? o : JSON.stringify(o)), n0 = hub.calls.length;
+  sign({ '2026-12-25_01-00-00.png': ' Последняя\n улика ' });
+  assert.strictEqual(await s.sync({ paused: true }), false); assert.strictEqual(s.siteData().list[0].text, undefined);
+  assert.strictEqual(await s.sync(), true); assert.strictEqual(s.siteData().list[0].text, 'Последняя улика'); assert.strictEqual(s.siteData().list[0].game, 'Shinri Trial');
+  assert.strictEqual(await s.sync(), false);
+  sign({}); assert.strictEqual(await s.sync(), true); assert.ok(!('text' in s.siteData().list[0]));
+  sign('{'); assert.strictEqual(await s.sync(), false, 'битый файл подписей снимкам не мешает'); assert.strictEqual(hub.calls.length, n0);
   const calls = hub.calls.length;
   assert.strictEqual(await s.sync(), false); assert.strictEqual(hub.calls.length, calls, 'ничего не поменялось — запросов нет');
 
@@ -87,6 +95,7 @@ const render = buf => { const t = buf.toString(); if (t === 'битая') throw 
   net = false; await assert.rejects(f.sync(), /503/); net = true;
   assert.strictEqual(await f.sync(), true, 'после обрыва — ещё раз');
   assert.deepStrictEqual(f.siteData().list.map(x => x.time), [shotTime(two2.attachments.get('2').name), shotTime('2026-12-25_01-00-00.png')]);
+  one1.content = 'Из Discord'; assert.strictEqual(await f.sync(), true); assert.strictEqual(f.siteData().list[1].text, 'Из Discord');
   assert.strictEqual(await f.sync(), false);
   const before = f.siteData().gist, list = channel; channel = null;
   await assert.rejects(f.sync(), /недоступен/); assert.strictEqual(f.siteData().gist, before, 'сбой Discord ничего не убирает');
