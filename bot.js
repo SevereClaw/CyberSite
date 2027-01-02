@@ -6,6 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { Client, GatewayIntentBits, Events, ChannelType, PermissionFlagsBits, EmbedBuilder, AttachmentBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+const { createDiscordArt } = require('./gameart');
 const { createReacts } = require('./reacts');
 const { createGuard, cleanLine, cleanText, fingerprint } = require('./guard');
 const shinri = require('./shinri');
@@ -82,6 +83,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     if (!r.ok) throw new Error('Steam ' + r.status);
     return r.json();
   }
+  const discordArt = createDiscordArt({ norm });
   async function lookupArt(name) {
     if (artCache.has(name)) return;
     artCache.set(name, null);
@@ -93,7 +95,12 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       const q = norm(name);
       const hit = items.find(i => norm(i.name) === q)
         || items.find(i => norm(i.name).startsWith(q) || q.startsWith(norm(i.name)));
-      if (!hit) { log(`Арт: «${name}» не нашёл в Steam (можно задать вручную в gameArt)`); return; }
+      if (!hit) {
+        const art = await discordArt(name);
+        if (!art) { log(`Арт: «${name}» не нашёл ни в Steam, ни в Discord (можно задать вручную в gameArt)`); return; }
+        artCache.set(name, art); log(`Арт: «${name}» → обложка из Discord`); schedule();
+        return;
+      }
       const d = await steam(`https://store.steampowered.com/api/appdetails?appids=${hit.id}&l=english`);
       const data = d[hit.id] && d[hit.id].success ? d[hit.id].data : {};
       artCache.set(name, {
@@ -106,7 +113,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       schedule();
     } catch (e) {
       artCache.delete(name);           // попробуем ещё раз при следующем обновлении
-      log(`Арт: не смог спросить Steam про «${name}»:`, e.message);
+      log(`Арт: не смог узнать обложку «${name}»:`, e.message);
     }
   }
 
@@ -342,7 +349,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
     for (const g of names) {
       if (act.games.art[g] || /^(shinri\s*(tracker|trial)|roblox)$/i.test(g) || (act.games.roblox || []).includes(g)) continue;
       const a = artCache.get(g);
-      if (a && a.header) { act.games.art[g] = a.header; actDirty = true; continue; }
+      if (a && a.header) { act.games.art[g] = a.bar || a.header; actDirty = true; continue; }
       const t = artTried.get(g) || { at: 0, n: 0 };
       if (t.n >= 4 || now - t.at < 30 * 60_000) continue;                    // не больше 4 попыток на игру за запуск
       artTried.set(g, { at: now, n: t.n + 1 }); artCache.delete(g); lookupArt(g);
@@ -370,7 +377,7 @@ function createBot({ cfg, dataDir, saveCfg: persist, log, emit = () => {}, resta
       for (const g of games) {
         day[g] = Math.round(((day[g] || 0) + delta / 60_000) * 10) / 10;
         const art = artCache.get(g);
-        if (art && art.header) act.games.art[g] = art.header;
+        if (art && art.header) act.games.art[g] = art.bar || art.header;
       }
     }
     const old = new Date(now - 14 * 864e5).toLocaleDateString('sv-SE');
